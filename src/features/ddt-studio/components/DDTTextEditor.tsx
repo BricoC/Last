@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, useRef, forwardRef, useImperativeHandle, useCallback } from "react";
+import React, { useState, useEffect, useLayoutEffect, useMemo, useRef, forwardRef, useImperativeHandle, useCallback } from "react";
 import { ICellEditorParams } from "ag-grid-community";
 import { safeMoney, isPositivePrice } from "@/shared/domain/monetaryValue";
 
@@ -81,6 +81,8 @@ export const DDTTextEditor = forwardRef((props: ICellEditorParams, ref) => {
   const listRef = useRef<HTMLDivElement>(null);
   const isBackspaceOrDeleteRef = useRef(isDelete);
   const lastTypedLengthRef = useRef(startValue.length);
+  const pendingSelectionRef = useRef<{ start: number; end: number } | null>(null);
+  const hasInitializedFocusRef = useRef(false);
 
   const isNumericCol = [
       "quantity", "quantita", "discount_pct", "sconto_pct", "unit_price", "prezzo", "purchase_price", "prezzo_acquisto", "base_unit_price", "markup_pct", "vat_rate", "iva_pct", "ric_pct"
@@ -203,7 +205,8 @@ export const DDTTextEditor = forwardRef((props: ICellEditorParams, ref) => {
 
   useEffect(() => {
     window.__isDDTCellEditing = true;
-    if (inputRef.current) {
+    if (inputRef.current && !hasInitializedFocusRef.current) {
+      hasInitializedFocusRef.current = true;
       inputRef.current.focus();
 
       if (isTypedChar && startValue.trim().length >= 1) {
@@ -219,7 +222,9 @@ export const DDTTextEditor = forwardRef((props: ICellEditorParams, ref) => {
               inputRef.current.setSelectionRange(startValue.length, bestMatch.length);
             }
           }, 0);
-          return;
+          return () => {
+            window.__isDDTCellEditing = false;
+          };
         }
       }
 
@@ -234,8 +239,18 @@ export const DDTTextEditor = forwardRef((props: ICellEditorParams, ref) => {
     };
   }, [startValue, candidates, isTypedChar]);
 
+  useLayoutEffect(() => {
+    if (pendingSelectionRef.current && inputRef.current) {
+      const { start, end } = pendingSelectionRef.current;
+      pendingSelectionRef.current = null;
+      inputRef.current.setSelectionRange(start, end);
+    }
+  }, [value]);
+
   const handleInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const rawVal = e.target.value;
+    const selStart = e.target.selectionStart;
+    const selEnd = e.target.selectionEnd;
     const nextVal = isUppercaseCol ? rawVal.toUpperCase() : rawVal;
     const isForwardTyping = !isBackspaceOrDeleteRef.current && nextVal.length > lastTypedLengthRef.current;
     lastTypedLengthRef.current = nextVal.length;
@@ -250,6 +265,7 @@ export const DDTTextEditor = forwardRef((props: ICellEditorParams, ref) => {
       const bestMatch = candidates.find((c) => c.toUpperCase().startsWith(query));
 
       if (bestMatch && bestMatch.length > nextVal.length) {
+        pendingSelectionRef.current = null;
         setValue(bestMatch);
         setShowSuggestions(true);
         setSelectedSuggestionIdx(0);
@@ -263,6 +279,9 @@ export const DDTTextEditor = forwardRef((props: ICellEditorParams, ref) => {
       }
     }
 
+    if (isUppercaseCol && nextVal !== rawVal && selStart !== null && selEnd !== null) {
+      pendingSelectionRef.current = { start: selStart, end: selEnd };
+    }
     setValue(nextVal);
     setShowSuggestions(!isDescCol && nextVal.trim().length >= 1 && matchedSuggestions.length > 0);
     setSelectedSuggestionIdx(-1);
