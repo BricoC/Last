@@ -213,9 +213,15 @@ export const OrNumbersPage: React.FC<OrNumbersPageProps> = () => {
       await OrNumbersRepository.updateLogsBatch(updates);
 
       return true;
-    } catch (e: any) {
+    } catch (e: unknown) {
       console.error("Errore durante l'invio via Outlook:", e);
-      showToast(e?.message || "Errore durante l'invio email con Outlook.", "error");
+      const errMsg =
+        typeof e === "string"
+          ? e
+          : e instanceof Error
+          ? e.message
+          : "Errore durante l'invio email con Outlook.";
+      showToast(errMsg || "Errore durante l'invio email con Outlook.", "error");
       return false;
     } finally {
       setBatchRenderDoc(null);

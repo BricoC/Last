@@ -474,6 +474,7 @@ fn send_order_email(to: String, subject: String, body: String) -> Result<(), Str
 
         let ps_script = format!(
             r#"
+            $ErrorActionPreference = 'Stop'
             function _d($s) {{ [System.Text.Encoding]::UTF8.GetString([System.Convert]::FromBase64String($s)) }}
             $outlook = New-Object -ComObject Outlook.Application
             $mail = $outlook.CreateItem(0)
@@ -520,6 +521,18 @@ fn save_temp_file(filename: String, bytes: Vec<u8>) -> Result<String, String> {
     Ok(file_path.to_string_lossy().to_string())
 }
 
+fn strip_windows_verbatim_prefix(path: &Path) -> String {
+    let raw = path.to_string_lossy();
+    #[cfg(target_os = "windows")]
+    if let Some(stripped) = raw.strip_prefix(r"\\?\") {
+        if let Some(unc_rest) = stripped.strip_prefix(r"UNC\") {
+            return format!(r"\\{unc_rest}");
+        }
+        return stripped.to_string();
+    }
+    raw.into_owned()
+}
+
 #[tauri::command]
 fn send_email_with_attachments(
     to: String,
@@ -548,7 +561,7 @@ fn send_email_with_attachments(
                         .to_string(),
                 );
             }
-            validated_attachments.push(valid.to_string_lossy().to_string());
+            validated_attachments.push(strip_windows_verbatim_prefix(&valid));
         }
     }
 
@@ -574,6 +587,7 @@ fn send_email_with_attachments(
 
         let ps_script = format!(
             r#"
+            $ErrorActionPreference = 'Stop'
             function _d($s) {{ [System.Text.Encoding]::UTF8.GetString([System.Convert]::FromBase64String($s)) }}
             $outlook = New-Object -ComObject Outlook.Application
             $mail = $outlook.CreateItem(0)
@@ -634,7 +648,7 @@ fn copy_files_to_clipboard(paths: Vec<String>) -> Result<(), String> {
             );
         }
         let valid = validate_allowed_file_path(raw, ALLOWED_OUTPUT_EXTENSIONS, "clipboard")?;
-        validated_paths.push(valid.to_string_lossy().to_string());
+        validated_paths.push(strip_windows_verbatim_prefix(&valid));
     }
 
     #[cfg(target_os = "windows")]
@@ -792,6 +806,23 @@ mod tests {
         );
         assert!(
             super::validate_allowed_file_path("C:\\tmp\\payload.exe", &["xlsx"], "test").is_err()
+        );
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn strip_windows_verbatim_prefix_removes_extended_path_prefix() {
+        assert_eq!(
+            super::strip_windows_verbatim_prefix(std::path::Path::new(
+                r"\\?\C:\Users\Test\AppData\Local\Temp\brico_ddt_email\DDT.pdf"
+            )),
+            r"C:\Users\Test\AppData\Local\Temp\brico_ddt_email\DDT.pdf"
+        );
+        assert_eq!(
+            super::strip_windows_verbatim_prefix(std::path::Path::new(
+                r"\\?\UNC\SERVER\Share\file.pdf"
+            )),
+            r"\\SERVER\Share\file.pdf"
         );
     }
 }
