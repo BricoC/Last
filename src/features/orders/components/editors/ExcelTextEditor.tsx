@@ -29,9 +29,10 @@ export const ExcelTextEditor = forwardRef((props: ICellEditorParams, ref) => {
   const selectionRef = useRef<{ start: number | null; end: number | null }>({ start: null, end: null });
 
   // Quick edit vs Deep edit:
-  // Se l'utente digita un carattere o cancella, le frecce muovono la cella stile Excel.
-  // Se fa doppio clic, F2 o Invio, le frecce muovono il cursore all'interno del testo.
-  const isDeepEdit = !isTypedChar && !isDelete && (!props.eventKey || props.eventKey === "F2" || props.eventKey === "Enter");
+  // Se l'utente digita un carattere, cancella o entra con Tab, le frecce muovono la cella stile Excel.
+  // Se fa doppio clic, F2 o Invio, le frecce muovono il cursore all'interno del testo (tranne Su/Giù).
+  const isTabEntry = props.eventKey === "Tab";
+  const isDeepEdit = !isTypedChar && !isDelete && !isTabEntry && (!props.eventKey || props.eventKey === "F2" || props.eventKey === "Enter");
   const isQuickEdit = useRef(!isDeepEdit);
 
   // Ripristina la posizione esatta del cursore dopo la trasformazione uppercase e il re-render di React
@@ -154,21 +155,26 @@ export const ExcelTextEditor = forwardRef((props: ICellEditorParams, ref) => {
           const resolvedRow = targetNextNode.rowIndex ?? nextRow;
           api.ensureIndexVisible(resolvedRow, null);
           api.ensureColumnVisible(targetCol);
-          api.startEditingCell({ rowIndex: resolvedRow, colKey: targetCol });
+          api.startEditingCell({ rowIndex: resolvedRow, colKey: targetCol, key: "Tab" });
         }, 15);
         return;
       }
 
-      if (isQuickEdit.current && ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(e.key)) {
+      const isVerticalArrow = e.key === "ArrowUp" || e.key === "ArrowDown";
+      const isHorizontalArrow = e.key === "ArrowLeft" || e.key === "ArrowRight";
+      const isInputEmpty = !inputRef.current?.value;
+
+      if (isVerticalArrow || ((isQuickEdit.current || isInputEmpty) && isHorizontalArrow)) {
         e.preventDefault();
         e.stopPropagation();
         e.stopImmediatePropagation();
 
         const rowIndex = currentProps.node?.rowIndex;
-        if (rowIndex === null || rowIndex === undefined || !currentProps.api) return;
+        const currentColId = currentProps.column?.getColId();
+        if (rowIndex === null || rowIndex === undefined || !currentColId || !currentProps.api) return;
 
         const columns = currentProps.api.getAllDisplayedColumns();
-        const currentIdx = columns.findIndex((c) => c.getColId() === currentProps.column?.getColId());
+        const currentIdx = columns.findIndex((c) => c.getColId() === currentColId);
         if (currentIdx === -1) return;
 
         let nextRow = rowIndex;
@@ -179,18 +185,25 @@ export const ExcelTextEditor = forwardRef((props: ICellEditorParams, ref) => {
         if (e.key === "ArrowDown") nextRow++;
         if (e.key === "ArrowUp") nextRow--;
 
-        currentProps.api.stopEditing();
+        const api = currentProps.api;
+        api.stopEditing();
 
         setTimeout(() => {
-          if (
-            nextCol >= 0 &&
-            nextCol < columns.length &&
-            nextRow >= 0 &&
-            nextRow < (currentProps.api?.getDisplayedRowCount?.() || 0)
-          ) {
-            const nextColId = columns[nextCol].getColId();
-            currentProps.api?.setFocusedCell(nextRow, nextColId);
-          }
+          const rowCount = api.getDisplayedRowCount?.() || 0;
+          const targetRow = nextRow >= 0 && nextRow < rowCount ? nextRow : rowIndex;
+          const targetColId =
+            nextCol >= 0 && nextCol < columns.length ? columns[nextCol].getColId() : currentColId;
+
+          api.ensureIndexVisible(targetRow, null);
+          api.ensureColumnVisible(targetColId);
+          api.setFocusedCell(targetRow, targetColId);
+
+          requestAnimationFrame(() => {
+            const focusedCell = document.querySelector<HTMLElement>(".ag-cell-focus");
+            if (focusedCell && document.activeElement !== focusedCell) {
+              focusedCell.focus({ preventScroll: true });
+            }
+          });
         }, 10);
       }
     };
