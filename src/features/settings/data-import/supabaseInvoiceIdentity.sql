@@ -44,6 +44,23 @@ UPDATE public.fatture_elettroniche_righe r SET invoice_id = h.id
 FROM unambiguous h WHERE r.invoice_id IS NULL AND h.fornitore = r.fornitore
   AND h.numero_documento = r.numero_documento AND h.data_documento = r.data_documento;
 
+-- Se esistono piu testate omonime ma una sola e priva di righe collegate, assegna a quella le righe legacy.
+WITH unique_empty_header AS (
+  SELECT min(h.id) AS id, h.fornitore, h.numero_documento, h.data_documento
+  FROM public.fatture_elettroniche_testate h
+  WHERE NOT EXISTS (
+    SELECT 1 FROM public.fatture_elettroniche_righe r2 WHERE r2.invoice_id = h.id
+  )
+  GROUP BY h.fornitore, h.numero_documento, h.data_documento
+  HAVING count(*) = 1
+)
+UPDATE public.fatture_elettroniche_righe r SET invoice_id = h.id
+FROM unique_empty_header h
+WHERE r.invoice_id IS NULL
+  AND h.fornitore = r.fornitore
+  AND h.numero_documento = r.numero_documento
+  AND h.data_documento = r.data_documento;
+
 CREATE OR REPLACE FUNCTION public.last_replace_supplier_invoice_v2(p_header jsonb, p_lines jsonb)
 RETURNS void
 LANGUAGE plpgsql SECURITY INVOKER SET search_path = ''
@@ -73,7 +90,23 @@ BEGIN
   RETURNING id INTO header_id;
 
   DELETE FROM public.fatture_elettroniche_righe
-  WHERE invoice_id = header_id;
+  WHERE invoice_id = header_id
+     OR (
+       invoice_id IS NULL
+       AND fornitore = h.fornitore
+       AND numero_documento = h.numero_documento
+       AND data_documento = h.data_documento
+       AND NOT EXISTS (
+         SELECT 1 FROM public.fatture_elettroniche_testate other
+         WHERE other.id <> header_id
+           AND other.fornitore = h.fornitore
+           AND other.numero_documento = h.numero_documento
+           AND other.data_documento = h.data_documento
+           AND NOT EXISTS (
+             SELECT 1 FROM public.fatture_elettroniche_righe r2 WHERE r2.invoice_id = other.id
+           )
+       )
+     );
 
   INSERT INTO public.fatture_elettroniche_righe (
     invoice_id, fornitore, numero_documento, data_documento, anno, numero_linea,

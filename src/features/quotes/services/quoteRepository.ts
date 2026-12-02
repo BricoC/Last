@@ -178,9 +178,6 @@ export class QuoteRepository {
       quotePayload, ddtPayload: conversion.payload,
     });
     if (project) {
-      const db = await getDatabase();
-      await db.execute("UPDATE ddt_documents SET project_url = COALESCE(project_url, $1) WHERE id = $2",
-        [project, conversion.payload.id]);
       await QuoteSyncService.retryPendingChanges().catch(console.warn);
     }
     const saved = await this.getQuoteById(quoteId, false);

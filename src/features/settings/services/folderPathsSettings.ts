@@ -3,10 +3,14 @@ const LEGACY_SUPPLIER_KEY = "last_supplier_price_list_folder";
 
 export interface FolderPathsConfig {
   supplierPriceListsDir: string;
+  offersAttachmentsDir: string;
 }
+
+export const DEFAULT_OFFERS_ATTACHMENTS_DIR = "";
 
 export const DEFAULT_FOLDER_PATHS_CONFIG: FolderPathsConfig = {
   supplierPriceListsDir: "",
+  offersAttachmentsDir: DEFAULT_OFFERS_ATTACHMENTS_DIR,
 };
 
 export function loadFolderPathsConfig(): FolderPathsConfig {
@@ -19,6 +23,7 @@ export function loadFolderPathsConfig(): FolderPathsConfig {
       ...DEFAULT_FOLDER_PATHS_CONFIG,
       ...parsed,
       supplierPriceListsDir: (parsed.supplierPriceListsDir ?? legacySupplier).trim(),
+      offersAttachmentsDir: (parsed.offersAttachmentsDir ?? DEFAULT_OFFERS_ATTACHMENTS_DIR).trim(),
     };
   } catch {
     return { ...DEFAULT_FOLDER_PATHS_CONFIG };
@@ -28,6 +33,7 @@ export function loadFolderPathsConfig(): FolderPathsConfig {
 export function saveFolderPathsConfig(next: FolderPathsConfig): FolderPathsConfig {
   const clean: FolderPathsConfig = {
     supplierPriceListsDir: next.supplierPriceListsDir.trim(),
+    offersAttachmentsDir: next.offersAttachmentsDir.trim(),
   };
   if (typeof localStorage !== "undefined") {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(clean));

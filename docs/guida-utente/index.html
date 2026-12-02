@@ -1,0 +1,535 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Last v0.4.7 — Guida Utente Completa (BricoClass)</title>
+  <style>
+    :root {
+      --bg: #0b1120;
+      --bg-card: #111a2e;
+      --bg-soft: #17233c;
+      --border: #263554;
+      --text: #e2e8f0;
+      --muted: #94a3b8;
+      --accent: #38bdf8;
+      --green: #34d399;
+      --amber: #fbbf24;
+      --rose: #fb7185;
+      --purple: #c084fc;
+    }
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; }
+    body {
+      margin: 0;
+      font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.6;
+      display: flex;
+      min-height: 100vh;
+    }
+
+    /* Sidebar */
+    aside {
+      width: 280px;
+      flex-shrink: 0;
+      background: #090e1a;
+      border-right: 1px solid var(--border);
+      position: sticky;
+      top: 0;
+      height: 100vh;
+      overflow-y: auto;
+      padding: 20px 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding-bottom: 12px;
+      border-bottom: 1px solid var(--border);
+    }
+    .brand h1 {
+      margin: 0;
+      font-size: 18px;
+      color: #fff;
+      letter-spacing: 0.3px;
+    }
+    .badge {
+      font-size: 11px;
+      font-weight: 700;
+      padding: 2px 8px;
+      border-radius: 999px;
+      background: rgba(56, 189, 248, 0.16);
+      color: var(--accent);
+      border: 1px solid rgba(56, 189, 248, 0.35);
+    }
+    .search-box input {
+      width: 100%;
+      padding: 8px 10px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--bg-card);
+      color: #fff;
+      font-size: 13px;
+      outline: none;
+    }
+    .search-box input:focus { border-color: var(--accent); }
+    nav { display: flex; flex-direction: column; gap: 4px; }
+    nav a {
+      text-decoration: none;
+      color: var(--muted);
+      font-size: 13px;
+      font-weight: 600;
+      padding: 7px 10px;
+      border-radius: 8px;
+      transition: 0.15s;
+    }
+    nav a:hover, nav a.active {
+      background: var(--bg-soft);
+      color: #fff;
+    }
+    .print-btn {
+      margin-top: auto;
+      padding: 9px 12px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--bg-soft);
+      color: #fff;
+      font-weight: 600;
+      font-size: 13px;
+      cursor: pointer;
+    }
+    .print-btn:hover { border-color: var(--accent); color: var(--accent); }
+
+    /* Main Content */
+    main {
+      flex: 1;
+      max-width: 1040px;
+      margin: 0 auto;
+      padding: 32px 36px 80px;
+    }
+    .hero {
+      background: linear-gradient(135deg, #13213c 0%, #0f172a 100%);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 26px 28px;
+      margin-bottom: 28px;
+    }
+    .hero h2 { margin: 0 0 8px; font-size: 26px; color: #fff; }
+    .hero p { margin: 0; color: var(--muted); font-size: 15px; }
+
+    section.card {
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 24px 26px;
+      margin-bottom: 24px;
+    }
+    section.card.hidden { display: none; }
+    section.card h2 {
+      margin: 0 0 12px;
+      font-size: 20px;
+      color: #fff;
+      border-bottom: 1px solid var(--border);
+      padding-bottom: 10px;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    section.card h3 {
+      margin: 18px 0 8px;
+      font-size: 15px;
+      color: var(--accent);
+    }
+    p, li { font-size: 14px; color: var(--text); }
+    ul, ol { padding-left: 20px; margin: 8px 0 14px; }
+    li { margin-bottom: 6px; }
+    code, kbd {
+      font-family: Consolas, monospace;
+      font-size: 12.5px;
+      padding: 2px 6px;
+      border-radius: 5px;
+      background: #0a101d;
+      border: 1px solid var(--border);
+      color: #f8fafc;
+    }
+    kbd { box-shadow: 0 2px 0 #05080f; font-weight: 700; color: var(--accent); }
+
+    .grid-2 {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+      gap: 14px;
+      margin: 12px 0;
+    }
+    .mini-box {
+      background: var(--bg-soft);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 14px;
+    }
+    .mini-box strong { display: block; margin-bottom: 4px; color: #fff; font-size: 13.5px; }
+    .mini-box span { font-size: 13px; color: var(--muted); }
+
+    .callout {
+      border-left: 4px solid var(--accent);
+      background: rgba(56, 189, 248, 0.08);
+      padding: 12px 14px;
+      border-radius: 0 8px 8px 0;
+      margin: 14px 0;
+      font-size: 13.5px;
+    }
+    .callout.warn {
+      border-left-color: var(--amber);
+      background: rgba(251, 191, 36, 0.09);
+    }
+    .callout.ok {
+      border-left-color: var(--green);
+      background: rgba(52, 211, 153, 0.09);
+    }
+
+    .dot {
+      display: inline-block;
+      width: 10px;
+      height: 10px;
+      border-radius: 50%;
+      margin-right: 6px;
+      vertical-align: middle;
+    }
+    .dot.green { background: var(--green); }
+    .dot.amber { background: var(--amber); }
+    .dot.rose { background: var(--rose); }
+    .dot.purple { background: var(--purple); }
+
+    figure {
+      margin: 16px 0;
+      background: #090e1a;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 10px;
+      text-align: center;
+    }
+    figure img {
+      max-width: 100%;
+      max-height: 440px;
+      border-radius: 6px;
+      cursor: zoom-in;
+      border: 1px solid #1e293b;
+    }
+    figcaption {
+      margin-top: 8px;
+      font-size: 12.5px;
+      color: var(--muted);
+    }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      margin: 12px 0;
+      font-size: 13.5px;
+    }
+    th, td {
+      border: 1px solid var(--border);
+      padding: 8px 10px;
+      text-align: left;
+    }
+    th { background: var(--bg-soft); color: #fff; }
+
+    /* Flow Diagram */
+    .flow {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+      margin: 14px 0;
+    }
+    .flow-step {
+      background: var(--bg-soft);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 10px 14px;
+      font-size: 13px;
+      font-weight: 600;
+      color: #fff;
+    }
+    .flow-arrow { color: var(--accent); font-weight: 800; font-size: 16px; }
+
+    /* Lightbox */
+    #lightbox {
+      display: none;
+      position: fixed;
+      inset: 0;
+      background: rgba(2, 6, 23, 0.92);
+      z-index: 999;
+      align-items: center;
+      justify-content: center;
+      padding: 24px;
+      cursor: zoom-out;
+    }
+    #lightbox.open { display: flex; }
+    #lightbox img {
+      max-width: 96vw;
+      max-height: 92vh;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+    }
+
+    @media (max-width: 860px) {
+      body { flex-direction: column; }
+      aside { width: 100%; height: auto; position: static; }
+      main { padding: 20px 16px 60px; }
+    }
+    @media print {
+      aside, .print-btn { display: none; }
+      body { background: #fff; color: #000; }
+      section.card, .hero, .mini-box, figure { background: #fff; border-color: #ccc; color: #000; }
+      p, li, td, th, figcaption { color: #111; }
+    }
+  </style>
+</head>
+<body>
+
+  <aside>
+    <div class="brand">
+      <h1>Last — Guida</h1>
+      <span class="badge">v0.4.7</span>
+    </div>
+    <div class="search-box">
+      <input type="text" id="guideSearch" placeholder="Cerca nella guida (es. F3, IVA, Excel...)" />
+    </div>
+    <nav id="navLinks">
+      <a href="#panoramica">1. Panoramica & Moduli</a>
+      <a href="#dashboard">2. Dashboard & Popup Mese</a>
+      <a href="#ddt-studio">3. DDT Studio & Da Prezzare</a>
+      <a href="#report-excel">4. DDT List & Report Commercialista</a>
+      <a href="#listini">5. Listini (Gen, Clienti, Fornitori)</a>
+      <a href="#ordini-fatture">6. Ordini, OR, Offerte, Preventivi, Fatture</a>
+      <a href="#clienti-note">7. Clienti & Note</a>
+      <a href="#impostazioni-cloud">8. Impostazioni, Backup & Cloud</a>
+      <a href="#scorciatoie-faq">9. Scorciatoie & Domande Frequenti</a>
+    </nav>
+    <button class="print-btn" onclick="window.print()">Stampa / Salva in PDF</button>
+  </aside>
+
+  <main>
+    <div class="hero">
+      <h2>Manuale Operativo di Last — BricoClass</h2>
+      <p>Guida semplice e completa per l'uso quotidiano in negozio e in ufficio: emissione DDT, controllo prezzi/margini/IVA, report mensile per il commercialista, ordini, listini e sincronizzazione Cloud. Clicca su qualsiasi immagine o GIF per ingrandirla.</p>
+    </div>
+
+    <!-- 1. PANORAMICA -->
+    <section class="card" id="panoramica" data-keywords="panoramica moduli finestre barra superiore utenti">
+      <h2>1. Panoramica &amp; Barra Superiore</h2>
+      <p>La barra in alto ti permette di tenere aperte più schede contemporaneamente (come un browser) e passare velocemente da una sezione all'altra:</p>
+      <div class="grid-2">
+        <div class="mini-box"><strong>Operatività Quotidiana</strong><span><code>Dashboard</code> · <code>DDT Studio</code> · <code>DDT List</code> · <code>DDT Articoli</code></span></div>
+        <div class="mini-box"><strong>Vendite &amp; Ordini</strong><span><code>Order Manager</code> · <code>OR Numbers</code> · <code>Offerte</code> · <code>Preventivi</code></span></div>
+        <div class="mini-box"><strong>Prezzi &amp; Anagrafiche</strong><span><code>Listino Generale</code> · <code>Listini Clienti</code> · <code>Listini Fornitori</code> · <code>Clienti</code></span></div>
+        <div class="mini-box"><strong>Amministrazione &amp; Sistema</strong><span><code>Fatture Elettroniche</code> · <code>Note</code> · <code>Impostazioni</code></span></div>
+      </div>
+      <div class="callout">
+        <strong>Flusso di lavoro consigliato ogni mese:</strong>
+        <div class="flow">
+          <div class="flow-step">1. Emetti DDT in DDT Studio</div>
+          <span class="flow-arrow">→</span>
+          <div class="flow-step">2. Completa prezzi, margini e IVA (tab Da prezzare)</div>
+          <span class="flow-arrow">→</span>
+          <div class="flow-step">3. Verifica in Dashboard (DDT del Mese)</div>
+          <span class="flow-arrow">→</span>
+          <div class="flow-step">4. Esporta Report Excel &amp; Sincronizza Cloud</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 2. DASHBOARD -->
+    <section class="card" id="dashboard" data-keywords="dashboard kpi riba fatturato mese popup clienti iva totale">
+      <h2>2. Dashboard &amp; Popup "DDT del Mese"</h2>
+      <p>La <strong>Dashboard</strong> mostra in un colpo d'occhio l'andamento dell'anno e del mese corrente:</p>
+      <ul>
+        <li><strong>Barra KPI in alto:</strong> fatturato, costi, margine/ricarico, bozze attive e confronto con lo stesso periodo dell'anno precedente.</li>
+        <li><strong>Scadenza Ri.Ba.:</strong> promemoria automatico per le scadenze del <code>10</code> e di <code>fine mese</code>, con stato sincronizzato su Cloud.</li>
+        <li><strong>Riquadro "DDT del Mese" (in basso a destra):</strong> puoi scegliere il mese dalla tendina, cercare al volo per numero, cliente o destinazione, oppure copiare in blocco i PDF filtrati negli appunti (<code>Copia PDF</code>) per incollarli direttamente in una mail.</li>
+      </ul>
+
+      <h3>Nuovo Popup "DDT del Mese" (stile DDT List)</h3>
+      <ol>
+        <li>Clicca direttamente sulla scritta <strong><code>DDT del Mese</code></strong> nella Dashboard per aprire l'elenco completo del mese.</li>
+        <li>Usa la tendina <strong>Clienti</strong> (<code>Tutti i clienti</code> o un cliente specifico) e la tendina del <strong>Mese</strong> o i pulsanti <strong>Anno</strong>.</li>
+        <li>Accanto al filtro clienti vedi subito il numero di <strong>DDT filtrati</strong> (es. <code>95 DDT</code>), mentre in alto a sinistra resta il totale del mese.</li>
+        <li>Nella barra riepilogativa leggi subito <strong>Imponibile</strong>, <strong>Costo</strong>, <strong>IVA</strong>, <strong>Totale</strong>, <strong>Ricavo</strong> e <strong>Ricarico %</strong>.</li>
+      </ol>
+
+      <figure>
+        <img src="assets/flusso-popup-dashboard.gif" alt="GIF flusso popup DDT del Mese in Dashboard" onclick="openLightbox(this.src)" />
+        <figcaption>Animazione: apertura del popup "DDT del Mese", filtro per cliente/mese/anno e lettura totali (Imponibile, IVA, Totale, Ricavo).</figcaption>
+      </figure>
+    </section>
+
+    <!-- 3. DDT STUDIO -->
+    <section class="card" id="ddt-studio" data-keywords="ddt studio da prezzare pallino verde giallo rosso f3 esc foglio a4 stampa bozze">
+      <h2>3. DDT Studio: Creazione, Tab "Da prezzare" e Foglio A4</h2>
+      <p><strong>DDT Studio</strong> è diviso in due parti: la <strong>colonna sinistra</strong> con l'archivio dell'anno e l'<strong>area centrale</strong> per compilare o stampare il documento.</p>
+
+      <h3>Significato delle tab e dei colori nella lista</h3>
+      <ul>
+        <li><strong>Tab superiori:</strong> <code>Tutti</code> mostra tutti i DDT dell'anno; <strong><code>Da prezzare</code></strong> (con il contatore dei documenti) mostra solo i DDT che non hanno ancora prezzi, margini o IVA completi.</li>
+        <li><strong>Tab inferiori:</strong> <code>DDT</code> (documenti numerati ed emessi) e <code>Bozze</code> (documenti temporanei senza numero progressivo).</li>
+        <li><span class="dot green"></span><strong>Verde:</strong> DDT completo — ha tutti gli articoli prezzati, tutti i costi d'acquisto (margini) <strong>e l'IVA applicata (&gt; 0)</strong>.</li>
+        <li><span class="dot amber"></span><strong>Giallo:</strong> DDT prezzato ma <strong>incompleto</strong> (mancano alcuni costi d'acquisto/margini oppure l'IVA è ancora a <code>0%</code>). Compare in <code>Da prezzare</code>.</li>
+        <li><span class="dot rose"></span><strong>Rosso:</strong> DDT ancora <strong>da prezzare</strong> (prezzi a <code>0 €</code>, es. DDT emessi al banco da prezzare in ufficio). Compare in <code>Da prezzare</code>.</li>
+        <li><span class="dot purple"></span><strong>Viola:</strong> DDT con causale <strong>Reso</strong> (escluso dai calcoli di margine e dal filtro <em>Da prezzare</em>).</li>
+      </ul>
+
+      <div class="grid-2">
+        <figure>
+          <img src="assets/ddt-studio-da-prezzare.png" alt="Sidebar DDT Studio con tab Tutti e Da prezzare" onclick="openLightbox(this.src)" />
+          <figcaption>Colonna sinistra: tab "Tutti" e "Da prezzare" con conteggio documenti.</figcaption>
+        </figure>
+        <figure>
+          <img src="assets/ddt-foglio-a4.png" alt="Anteprima Foglio A4 DDT" onclick="openLightbox(this.src)" />
+          <figcaption>Anteprima "Foglio A4 (ESC)" pronta per la stampa o il salvataggio PDF.</figcaption>
+        </figure>
+      </div>
+
+      <h3>Come creare o modificare un DDT passo-passo</h3>
+      <ol>
+        <li>Clicca <strong><code>+ Nuovo DDT</code></strong> (oppure seleziona un DDT esistente per modificarlo o duplicarlo).</li>
+        <li>Seleziona il <strong>Cliente</strong>: il nome viene sempre salvato in <strong>MAIUSCOLO</strong>; se il cliente ha più destinazioni, scegli quella corretta (se la consegna è presso la sede principale, in stampa apparirà automaticamente l'indirizzo del cliente).</li>
+        <li>Inserisci gli articoli (puoi cercarli dal listino o scriverli a mano), quantità, prezzo, eventuale sconto e aliquota <strong>IVA</strong> (es. <code>22</code>).</li>
+        <li>Controlla <strong>Operatore</strong> (<code>Alessandro</code> = <code>a</code>, <code>Nicola</code> = <code>b</code>, <code>Samu</code> = <code>c</code>) e <strong>Vettore</strong> (lascialo vuoto se non c'è vettore).</li>
+        <li>Premi <kbd>ESC</kbd> per passare rapidamente dall'<strong>Editor</strong> al <strong>Foglio A4</strong> (anteprima di stampa) e viceversa.</li>
+        <li>Premi <kbd>F3</kbd> per salvare/aggiornare rapidamente (<code>The One</code> / <code>Aggiorna DDT</code>) oppure <code>Salva Draft</code> per tenere una bozza.</li>
+      </ol>
+    </section>
+
+    <!-- 4. DDT LIST & REPORT COMMERCIALISTA -->
+    <section class="card" id="report-excel" data-keywords="ddt list articoli report excel commercialista esporta novembre">
+      <h2>4. DDT List, DDT Articoli &amp; Report Mensile per il Commercialista</h2>
+      <p><strong>DDT List</strong> ti permette di vedere tutti i DDT in formato tabella con colonne ordinabili, ricerca multi-parola (es. <code>cartiere novembre</code>), selezione multipla e invio email.</p>
+
+      <figure>
+        <img src="assets/ddt-list-vista.jpg" alt="Vista tabella DDT List" onclick="openLightbox(this.src)" />
+        <figcaption>DDT List: vista tabellare con imponibile, acquisto, ricavo, ricarico %, sconto %, operatore e pagamento.</figcaption>
+      </figure>
+
+      <h3>Come generare il Report Excel Mensile</h3>
+      <p>Il file Excel generato per il commercialista contiene <strong>3 fogli</strong>:</p>
+      <ul>
+        <li><strong>Recap Mese &amp; Clienti:</strong> totali del mese e classifica dei clienti con elenco numeri DDT, imponibile, IVA, totale fatturato e % incidenza.</li>
+        <li><strong>Dettaglio Articoli:</strong> ogni singola riga articolo di tutti i DDT del mese.</li>
+        <li><strong>Riepilogo DDT:</strong> una riga per ogni DDT con data, cliente, destinazione, operatore (<code>a</code>/<code>b</code>/<code>c</code>), imponibile, IVA, totale, causale, pagamento, ordine e vettore.</li>
+      </ul>
+
+      <figure>
+        <img src="assets/flusso-ddt-commercialista.gif" alt="GIF flusso controllo Da prezzare, Foglio A4 e Report Excel" onclick="openLightbox(this.src)" />
+        <figcaption>Flusso completo di fine mese: verifica "Da prezzare" → controllo A4 → export Report Excel.</figcaption>
+      </figure>
+
+      <div class="callout ok">
+        <strong>Checklist di sicurezza prima di mandare il file al commercialista:</strong>
+        <ol style="margin-bottom:0">
+          <li>Apri <strong>DDT Studio → tab <code>Da prezzare</code></strong> e verifica che non ci siano DDT del mese ancora rossi o gialli (prezzi a <code>0 €</code>, margini mancanti o IVA a <code>0%</code>).</li>
+          <li>Apri la Dashboard → clicca <strong><code>DDT del Mese</code></strong> e controlla che il numero totale e gli importi (Imponibile, IVA, Totale) tornino.</li>
+          <li>Se usi più PC, fai clic su <strong>Sincronizza</strong> in modo che il cloud Supabase sia perfettamente allineato.</li>
+        </ol>
+      </div>
+    </section>
+
+    <!-- 5. LISTINI -->
+    <section class="card" id="listini" data-keywords="listino generale listini clienti fornitori prezzi ricarico sconto">
+      <h2>5. Listino Generale, Listini Clienti &amp; Listini Fornitori</h2>
+      <ul>
+        <li><strong>Listino Generale:</strong> catalogo principale degli articoli con codice, descrizione, prezzo di acquisto, prezzo di vendita e storico modifiche.</li>
+        <li><strong>Listini Clienti:</strong> listini dedicati con prezzi/sconti riservati per singolo cliente (associati automaticamente ai DDT di quel cliente).</li>
+        <li><strong>Listini Fornitori:</strong> importazione dei file Excel dei fornitori per cercare rapidamente i codici e aggiornare i costi di acquisto.</li>
+      </ul>
+    </section>
+
+    <!-- 6. ORDINI, OR, OFFERTE, PREVENTIVI, FATTURE -->
+    <section class="card" id="ordini-fatture" data-keywords="ordini order manager numeri or offerte preventivi fatture elettroniche xml">
+      <h2>6. Ordini, Numeri OR, Offerte, Preventivi &amp; Fatture Elettroniche</h2>
+      <div class="grid-2">
+        <div class="mini-box"><strong>Order Manager</strong><span>Gestione ordini clienti/fornitori, stato evasione, note, invio email ed esportazione Excel.</span></div>
+        <div class="mini-box"><strong>OR Numbers</strong><span>Registro progressivo dei numeri ordine (<code>OR</code>) con tracciamento e log sincronizzati.</span></div>
+        <div class="mini-box"><strong>Offerte &amp; Preventivi</strong><span>Creazione offerte e preventivi con stampa PDF personalizzata, libreria articoli e cestino dedicato.</span></div>
+        <div class="mini-box"><strong>Fatture Elettroniche</strong><span>Importazione e lettura dei file <code>XML</code> delle fatture elettroniche passive/attive con anteprima dettagliata.</span></div>
+      </div>
+    </section>
+
+    <!-- 7. CLIENTI E NOTE -->
+    <section class="card" id="clienti-note" data-keywords="clienti anagrafica destinazioni pagamenti riba rimessa diretta note">
+      <h2>7. Anagrafica Clienti &amp; Note</h2>
+      <ul>
+        <li><strong>Nomi in MAIUSCOLO:</strong> sia in creazione/modifica cliente sia nei DDT il nome viene salvato automaticamente in maiuscolo per evitare duplicati nei report.</li>
+        <li><strong>Destinazioni multiple:</strong> puoi salvare più sedi di consegna per lo stesso cliente.</li>
+        <li><strong>Metodi di pagamento:</strong> inserisci diciture coerenti (es. <code>RI.BA 60 GG FM</code>, <code>RIMESSA DIRETTA</code>, <code>PAGAMENTO EFFETTUATO</code>) perché vengono ereditate automaticamente dai nuovi DDT.</li>
+        <li><strong>Unione duplicati:</strong> se esistono due schede per lo stesso cliente, puoi unirle mantenendo storico DDT, listini e destinazioni.</li>
+        <li><strong>Note:</strong> blocco note condiviso con cestino e sincronizzazione sul cloud.</li>
+      </ul>
+    </section>
+
+    <!-- 8. IMPOSTAZIONI, BACKUP & CLOUD -->
+    <section class="card" id="impostazioni-cloud" data-keywords="impostazioni backup ripristino supabase cloud utenti temi password">
+      <h2>8. Impostazioni, Backup &amp; Cloud Supabase</h2>
+      <ul>
+        <li><strong>Utenti &amp; Postazioni:</strong> gestione operatori (<code>Admin</code>, <code>Banco</code>, <code>Alex</code>, ecc.), permessi per ogni pagina e temi colore (incluso tema Avorio e livelli luminosità).</li>
+        <li><strong>Backup Locale &amp; Ripristino Modulare:</strong> puoi creare snapshot completi di <code>LastData.db</code> o ripristinare solo singoli moduli (es. solo Clienti o solo Listini) in sicurezza.</li>
+        <li><strong>Cloud Supabase:</strong> la sincronizzazione invia le modifiche locali (<code>pending</code>) e scarica gli aggiornamenti delle altre postazioni senza mai sovrascrivere le modifiche locali ancora in attesa di invio.</li>
+      </ul>
+      <div class="callout warn">
+        <strong>Se lavori su più PC:</strong> tieni tutti i PC aggiornati alla stessa versione del programma ed esegui la sincronizzazione prima di generare i report di fine mese.
+      </div>
+    </section>
+
+    <!-- 9. SCORCIATOIE & FAQ -->
+    <section class="card" id="scorciatoie-faq" data-keywords="scorciatoie tastiera faq domande frequenti f3 esc f5">
+      <h2>9. Scorciatoie da Tastiera &amp; Domande Frequenti</h2>
+      <table>
+        <thead>
+          <tr><th>Tasto / Azione</th><th>Dove funziona</th><th>Cosa fa</th></tr>
+        </thead>
+        <tbody>
+          <tr><td><kbd>ESC</kbd></td><td>DDT Studio / Popup</td><td>Alterna tra <strong>Editor</strong> e <strong>Foglio A4</strong> in DDT Studio; chiude i popup aperti.</td></tr>
+          <tr><td><kbd>F3</kbd></td><td>DDT Studio</td><td>Esegue l'azione principale (<code>The One</code> / <code>Aggiorna DDT</code>) o mette a fuoco la ricerca articoli.</td></tr>
+          <tr><td><kbd>F5</kbd></td><td>Tutta l'app (in dev)</td><td>Ricarica l'interfaccia dell'applicazione.</td></tr>
+        </tbody>
+      </table>
+
+      <h3>Domande Frequenti</h3>
+      <ul>
+        <li><strong>Perché un DDT ha il pallino giallo invece che verde?</strong> Perché manca almeno un costo di acquisto (margine) oppure almeno una riga ha l'IVA a <code>0%</code>. Lo trovi subito nella tab <code>Da prezzare</code>.</li>
+        <li><strong>Perché sul DDT la destinazione in tabella DB era vuota ma in stampa si vede?</strong> Quando la merce va alla sede principale del cliente, in stampa PDF e nel Report Excel il programma usa automaticamente indirizzo e città della sede cliente.</li>
+        <li><strong>Perché nel popup "DDT del Mese" cercando "carrara" vedo più documenti del report?</strong> La ricerca libera trova tutti i nomi che contengono quella parola (es. sia <code>CARTIERE CARRARA</code> sia <code>CARRARA LAB</code>). Usa la tendina <strong>Clienti</strong> per filtrare il cliente esatto.</li>
+      </ul>
+    </section>
+  </main>
+
+  <div id="lightbox" onclick="this.classList.remove('open')">
+    <img id="lightboxImg" src="" alt="Anteprima ingrandita" />
+  </div>
+
+  <script>
+    function openLightbox(src) {
+      document.getElementById("lightboxImg").src = src;
+      document.getElementById("lightbox").classList.add("open");
+    }
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") document.getElementById("lightbox").classList.remove("open");
+    });
+
+    const searchInput = document.getElementById("guideSearch");
+    const cards = Array.from(document.querySelectorAll("section.card"));
+    searchInput.addEventListener("input", () => {
+      const q = searchInput.value.trim().toLowerCase();
+      cards.forEach((card) => {
+        const text = (card.innerText + " " + (card.dataset.keywords || "")).toLowerCase();
+        card.classList.toggle("hidden", q.length > 0 && !text.includes(q));
+      });
+    });
+  </script>
+</body>
+</html>

@@ -530,6 +530,26 @@ export class PriceListSyncService {
               }),
               body: JSON.stringify(payload),
             });
+            if (res.ok) {
+              const patched = await res.clone().json().catch(() => null);
+              if (Array.isArray(patched) && patched.length === 0) {
+                const repubRes = await supabaseFetch(`${creds.projectUrl}/rest/v1/${table}?on_conflict=last_write_key`, {
+                  method: "POST",
+                  headers: buildAuthHeaders(creds.anonKey, {
+                    "Content-Type": "application/json",
+                    Prefer: "resolution=merge-duplicates,return=representation",
+                  }),
+                  body: JSON.stringify({
+                    ...payload,
+                    last_write_key: `repub_${localId}_${crypto.randomUUID()}`,
+                    created_at: r.created_at || updatedAt,
+                  }),
+                });
+                const prefix = table === "listino_generale" ? "gen_" : "var_";
+                r.id = await acknowledgePriceListWrite(repubRes, "listino_generale", localId, prefix, revision, updatedAt);
+                continue;
+              }
+            }
             await acknowledgePriceListWrite(res, "listino_generale", localId, "", revision, updatedAt);
           }
         }
@@ -594,6 +614,25 @@ export class PriceListSyncService {
             }),
             body: JSON.stringify(payload),
           });
+          if (res.ok) {
+            const patched = await res.clone().json().catch(() => null);
+            if (Array.isArray(patched) && patched.length === 0) {
+              const repubRes = await supabaseFetch(`${creds.projectUrl}/rest/v1/listini_clienti?on_conflict=last_write_key`, {
+                method: "POST",
+                headers: buildAuthHeaders(creds.anonKey, {
+                  "Content-Type": "application/json",
+                  Prefer: "resolution=merge-duplicates,return=representation",
+                }),
+                body: JSON.stringify({
+                  ...payload,
+                  last_write_key: `repub_${localId}_${crypto.randomUUID()}`,
+                  created_at: r.created_at || updatedAt,
+                }),
+              });
+              r.id = await acknowledgePriceListWrite(repubRes, "listini_clienti", localId, "cli_", revision, updatedAt);
+              continue;
+            }
+          }
           await acknowledgePriceListWrite(res, "listini_clienti", localId, "", revision, updatedAt);
         }
       }
@@ -977,7 +1016,7 @@ export class PriceListSyncService {
         countParams,
       );
       const localCloudPrefixedCount = Number(localCountRow?.cnt ?? 0);
-      if (localCloudPrefixedCount === 0) return 0;
+      if (localCloudPrefixedCount === 0 || localCloudPrefixedCount <= remoteTotal) return 0;
 
       const remoteIds = new Set<string>();
       const PAGE_SIZE = 1000;

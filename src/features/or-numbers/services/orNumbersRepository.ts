@@ -22,9 +22,14 @@ export class OrNumbersRepository {
         CREATE TABLE IF NOT EXISTS ddt_logs (
           id TEXT PRIMARY KEY,
           status TEXT NOT NULL,
-          updated_at TEXT NOT NULL
+          updated_at TEXT NOT NULL,
+          project_url TEXT
         );
       `);
+      const cols = await db.select<Array<{ name: string }>>("PRAGMA table_info(ddt_logs)").catch(() => []);
+      if (cols.length > 0 && !cols.some((c) => c.name === "project_url")) {
+        await db.execute("ALTER TABLE ddt_logs ADD COLUMN project_url TEXT");
+      }
       this.logsTableEnsured = true;
     } catch (e) {
       console.error("Errore creazione tabella ddt_logs:", e);
@@ -34,10 +39,12 @@ export class OrNumbersRepository {
   public static async getLogsMap(): Promise<Record<string, string>> {
     await this.ensureLogsTable();
 
+    let activeProjectUrl: string | null = null;
     // Sincronizzazione automatica da Supabase verso SQLite
     try {
       const configRes = await invoke<{ config: { projectUrl: string; anonKey: string } | null }>("load_supabase_config").catch(() => null);
       if (configRes?.config?.projectUrl && configRes?.config?.anonKey) {
+        activeProjectUrl = normalizeSupabaseProjectUrl(configRes.config.projectUrl);
         await this.retryPendingLogs();
         const url = new URL("/rest/v1/ddt_logs?select=id,status,updated_at&order=id.asc&limit=1000", configRes.config.projectUrl);
         for (let offset = 0; ; ) {
@@ -48,11 +55,13 @@ export class OrNumbersRepository {
           if (!Array.isArray(rows)) throw new Error("Risposta log OR non valida");
           if (!rows.length) break;
           await applyLocalDatabaseBatch(rows.map((row) => ({
-            sql: `INSERT INTO ddt_logs (id,status,updated_at) SELECT $1,$2,$3 WHERE NOT EXISTS (
+            sql: `INSERT INTO ddt_logs (id,status,updated_at,project_url) SELECT $1,$2,$3,$4 WHERE NOT EXISTS (
               SELECT 1 FROM pending_cloud_operations WHERE scope = 'or_logs' AND record_id = $1
-            ) ON CONFLICT(id) DO UPDATE SET status = excluded.status, updated_at = excluded.updated_at
-              WHERE julianday(excluded.updated_at) >= julianday(ddt_logs.updated_at)`,
-            params: [row.id, row.status, row.updated_at || "1970-01-01T00:00:00Z"],
+            ) ON CONFLICT(id) DO UPDATE SET status = excluded.status, updated_at = excluded.updated_at,
+                project_url = COALESCE(ddt_logs.project_url, excluded.project_url)
+              WHERE (ddt_logs.project_url IS NULL OR ddt_logs.project_url = excluded.project_url)
+                AND julianday(excluded.updated_at) >= julianday(ddt_logs.updated_at)`,
+            params: [row.id, row.status, row.updated_at || "1970-01-01T00:00:00Z", activeProjectUrl],
           })));
           offset += rows.length;
         }
@@ -63,9 +72,15 @@ export class OrNumbersRepository {
 
     try {
       const db = await getDatabase();
-      const rows = await db.select<{ id: string; status: string }[]>(
-        "SELECT id, status FROM ddt_logs"
-      );
+      const projectUrl = activeProjectUrl ?? (await resolveActiveSupabaseProjectUrl().catch(() => null));
+      const rows = projectUrl
+        ? await db.select<{ id: string; status: string }[]>(
+            "SELECT id, status FROM ddt_logs WHERE project_url = $1 OR project_url IS NULL",
+            [projectUrl]
+          )
+        : await db.select<{ id: string; status: string }[]>(
+            "SELECT id, status FROM ddt_logs"
+          );
       const map: Record<string, string> = {};
       for (const r of rows) {
         map[r.id] = r.status;
@@ -86,9 +101,10 @@ export class OrNumbersRepository {
     const timestamp = new Date().toISOString();
     const projectUrl = await resolveActiveSupabaseProjectUrl();
     await applyLocalDatabaseBatch(Object.entries(updates).flatMap(([id, status]) => [
-      { sql: `INSERT INTO ddt_logs (id,status,updated_at) VALUES ($1,$2,$3)
-        ON CONFLICT(id) DO UPDATE SET status = excluded.status, updated_at = excluded.updated_at`,
-        params: [id, status, timestamp] },
+      { sql: `INSERT INTO ddt_logs (id,status,updated_at,project_url) VALUES ($1,$2,$3,$4)
+        ON CONFLICT(id) DO UPDATE SET status = excluded.status, updated_at = excluded.updated_at,
+          project_url = COALESCE(ddt_logs.project_url, excluded.project_url)`,
+        params: [id, status, timestamp, projectUrl] },
       pendingCloudWrite("or_logs", id, "upsert", { id, status, updated_at: timestamp }, projectUrl),
     ]));
     void this.retryPendingLogs().catch(console.warn);

@@ -104,4 +104,10 @@ describe("supabaseSchemaSql", () => {
     expect(res.status).toBe("ok");
     expect(res.missingTables).toEqual([]);
   });
+
+  it("includes F-09 invoice_id backfill and orphan cleanup in FULL_SUPABASE_SCHEMA_SQL", () => {
+    expect(FULL_SUPABASE_SCHEMA_SQL).toContain("unique_empty_header");
+    expect(FULL_SUPABASE_SCHEMA_SQL).toContain("invoice_id IS NULL");
+    expect(FULL_SUPABASE_SCHEMA_SQL).toContain("last_replace_supplier_invoice_v2");
+  });
 });

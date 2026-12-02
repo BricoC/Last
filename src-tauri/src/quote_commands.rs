@@ -83,6 +83,7 @@ pub async fn convert_quote_to_ddt_transaction(
     let quote_id = quote_payload.id.clone();
     let updated_at = ddt_payload.updated_at.clone();
     let updated_by = ddt_payload.updated_by.clone();
+    let project_url = quote_payload.project_url.clone();
     let mut connection = crate::sqlite_utils::acquire_configured_connection(&db_instances).await?;
     let mut transaction = connection
         .begin_with("BEGIN IMMEDIATE")
@@ -92,6 +93,16 @@ pub async fn convert_quote_to_ddt_transaction(
     let result = async {
         persist_quote(&mut transaction, quote_payload).await?;
         persist_ddt(&mut transaction, ddt_payload).await?;
+        if let Some(ref project) = project_url {
+            sqlx::query(
+                "UPDATE ddt_documents SET project_url = COALESCE(project_url, ?) WHERE id = ?",
+            )
+            .bind(project)
+            .bind(&ddt_id)
+            .execute(&mut *transaction)
+            .await
+            .map_err(|error| error.to_string())?;
+        }
         let updated = sqlx::query(
             "UPDATE quotes SET status = 'confermato', converted_ddt_id = ?, updated_at = ?, updated_by = ?, sync_status = 'pending'
              WHERE id = ? AND deleted_at IS NULL",

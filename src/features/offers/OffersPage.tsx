@@ -29,6 +29,12 @@ import { offersRepository } from "./services/offersRepository";
 import { offersSyncService } from "./services/offersSyncService";
 import { OfferEditModal } from "./components/OfferEditModal";
 import { OffersTrashModal } from "./components/OffersTrashModal";
+import { OfferAttachmentsStrip } from "./components/OfferAttachmentsStrip";
+import {
+  listAllOfferAttachments,
+  saveBrowserFileAttachment,
+  type OfferAttachmentMeta,
+} from "./services/offerAttachmentsService";
 import { sortOffers } from "./utils/offerSorting";
 import { matchesFragmentSearch } from "@/shared/hooks/useFragmentSearch";
 import { useUserStore } from "@/shared/stores/useUserStore";
@@ -148,16 +154,20 @@ export const OffersPage: React.FC<{ windowId?: string }> = ({ windowId }) => {
 
   // Menu rapido cambio stato card
   const [openStatusMenuId, setOpenStatusMenuId] = useState<string | null>(null);
+  const [attachmentsByOffer, setAttachmentsByOffer] = useState<Record<string, OfferAttachmentMeta[]>>({});
+  const [dragTargetOfferId, setDragTargetOfferId] = useState<string | null>(null);
 
   const loadData = useCallback(async (silent = false) => {
     if (!silent) setLoading(true);
     try {
-      const [list, c] = await Promise.all([
+      const [list, c, attMap] = await Promise.all([
         offersRepository.getAllOffers(),
         offersRepository.getCounts(),
+        listAllOfferAttachments().catch(() => ({} as Record<string, OfferAttachmentMeta[]>)),
       ]);
       setAllOffers(list);
       setCounts(c);
+      setAttachmentsByOffer(attMap);
       setMissingOfferIds(offersSyncService.getStatus().missingOfferIds);
     } catch (err) {
       console.error("[OffersPage] Errore caricamento offerte:", err);
@@ -300,18 +310,28 @@ export const OffersPage: React.FC<{ windowId?: string }> = ({ windowId }) => {
       items_text: string;
       status: OfferStatus;
       is_urgent: number;
+      draftId?: string;
     }
   ) => {
     try {
       if (id) {
         await offersRepository.updateOffer(id, {
-          ...data,
+          offer_date: data.offer_date,
+          requester: data.requester,
+          contact: data.contact,
+          items_text: data.items_text,
+          status: data.status,
+          is_urgent: data.is_urgent,
           updated_by: currentUserName,
         });
       } else {
         await offersRepository.createOffer({
-          ...data,
+          id: data.draftId,
+          offer_date: data.offer_date,
+          requester: data.requester,
           contact: data.contact || undefined,
+          items_text: data.items_text,
+          status: data.status,
           is_urgent: Boolean(data.is_urgent),
           created_by: currentUserName,
         });
@@ -777,9 +797,46 @@ export const OffersPage: React.FC<{ windowId?: string }> = ({ windowId }) => {
                   }
                   handleOpenEdit(item);
                 }}
+                onDragOver={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  if (dragTargetOfferId !== item.id) {
+                    setDragTargetOfferId(item.id);
+                  }
+                }}
+                onDragLeave={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+                    setDragTargetOfferId((prev) => (prev === item.id ? null : prev));
+                  }
+                }}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  setDragTargetOfferId(null);
+                  const files = e.dataTransfer?.files;
+                  if (files && files.length > 0) {
+                    void (async () => {
+                      const added: OfferAttachmentMeta[] = [];
+                      for (const f of Array.from(files)) {
+                        added.push(await saveBrowserFileAttachment(item.id, f));
+                      }
+                      if (added.length > 0) {
+                        setAttachmentsByOffer((prev) => ({
+                          ...prev,
+                          [item.id]: [...(prev[item.id] || []), ...added],
+                        }));
+                      }
+                    })().catch((err) => {
+                      console.error("[OffersPage] Errore allegato drag&drop:", err);
+                    });
+                  }
+                }}
                 className={cn(
                   "rounded-lg border border-[var(--border)]/60 bg-[var(--card)]/40 hover:bg-[var(--card)]/80 transition-all px-3 py-2 text-xs shadow-2xs select-none cursor-pointer",
-                  item.is_urgent && "border-l-4 border-l-fuchsia-500 bg-purple-950/15 ring-1 ring-fuchsia-500/30"
+                  item.is_urgent && "border-l-4 border-l-fuchsia-500 bg-purple-950/15 ring-1 ring-fuchsia-500/30",
+                  dragTargetOfferId === item.id && "border-dashed border-blue-500 ring-2 ring-blue-500/40 bg-blue-950/20",
                 )}
                 title="Doppio click per aprire e modificare l'offerta"
               >
@@ -1010,6 +1067,14 @@ export const OffersPage: React.FC<{ windowId?: string }> = ({ windowId }) => {
                     )}
                   </div>
                 )}
+
+                {/* Allegati dell'offerta (immagini, PDF, Excel, ecc.) */}
+                {(attachmentsByOffer[item.id]?.length ?? 0) > 0 && (
+                  <OfferAttachmentsStrip
+                    attachments={attachmentsByOffer[item.id]}
+                    compact
+                  />
+                )}
               </div>
             );
           })
@@ -1023,6 +1088,9 @@ export const OffersPage: React.FC<{ windowId?: string }> = ({ windowId }) => {
         onClose={() => {
           isOfferModalDirtyRef.current = false;
           setIsModalOpen(false);
+          void listAllOfferAttachments()
+            .then(setAttachmentsByOffer)
+            .catch(() => {});
         }}
         currentUserName={currentUserName}
         onSave={handleSaveModal}

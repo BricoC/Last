@@ -157,6 +157,59 @@ impl StagedSnapshot {
             .map_err(|error| format!("Impossibile consolidare la coda ordini nel backup: {error}"))
     }
 
+    /// Rimuove dallo snapshot di backup le tabelle di sola cache rigenerabile
+    /// (es. indice listini fornitori e vecchie tabelle di sicurezza migrazione)
+    /// e compatta il file con VACUUM per mantenere backup uniformi e leggeri tra tutte le postazioni.
+    pub(crate) async fn strip_rebuildable_caches(&self) -> Result<(), String> {
+        let mut connection = open_database(&self.path, false).await?;
+        let mut deleted_any = false;
+        for table in [
+            "supplier_price_list_items",
+            "supplier_price_list_files",
+            "listini_clienti_migration_safety_backup",
+        ] {
+            let exists: Option<i64> = sqlx::query_scalar(
+                "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = $1 LIMIT 1",
+            )
+            .bind(table)
+            .fetch_optional(&mut connection)
+            .await
+            .map_err(|error| format!("Verifica tabella {table}: {error}"))?;
+            if exists.is_some() {
+                let delete_sql = match table {
+                    "supplier_price_list_items" => "DELETE FROM supplier_price_list_items",
+                    "supplier_price_list_files" => "DELETE FROM supplier_price_list_files",
+                    "listini_clienti_migration_safety_backup" => {
+                        "DELETE FROM listini_clienti_migration_safety_backup"
+                    }
+                    _ => continue,
+                };
+                let res = sqlx::query(delete_sql)
+                    .execute(&mut connection)
+                    .await
+                    .map_err(|error| format!("Pulizia cache {table}: {error}"))?;
+                if res.rows_affected() > 0 {
+                    deleted_any = true;
+                }
+            }
+        }
+        if deleted_any {
+            sqlx::query("VACUUM")
+                .execute(&mut connection)
+                .await
+                .map_err(|error| format!("Compattazione backup fallita: {error}"))?;
+        }
+        connection
+            .close()
+            .await
+            .map_err(|error| error.to_string())?;
+        fs::OpenOptions::new()
+            .write(true)
+            .open(&self.path)
+            .and_then(|file| file.sync_all())
+            .map_err(|error| format!("Impossibile consolidare il backup compattato: {error}"))
+    }
+
     pub(crate) async fn clear_offline_queues(&self) -> Result<(), String> {
         let mut connection = open_database(&self.path, false).await?;
         for table in [

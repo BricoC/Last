@@ -7,6 +7,7 @@ mod backup_commands;
 mod ddt_commands;
 mod ddt_delete_command;
 mod ddt_types;
+mod offer_attachments_commands;
 mod quote_commands;
 mod quote_persistence;
 mod quote_types;
@@ -83,7 +84,7 @@ const ALLOWED_OUTPUT_EXTENSIONS: &[&str] = &[
     "pdf", "xlsx", "csv", "txt", "json", "xml", "png", "jpg", "jpeg",
 ];
 
-fn validate_allowed_extension(path: &Path, allowed: &[&str]) -> Result<(), String> {
+pub(crate) fn validate_allowed_extension(path: &Path, allowed: &[&str]) -> Result<(), String> {
     let ext = path
         .extension()
         .and_then(|e| e.to_str())
@@ -521,7 +522,7 @@ fn save_temp_file(filename: String, bytes: Vec<u8>) -> Result<String, String> {
     Ok(file_path.to_string_lossy().to_string())
 }
 
-fn strip_windows_verbatim_prefix(path: &Path) -> String {
+pub(crate) fn strip_windows_verbatim_prefix(path: &Path) -> String {
     let raw = path.to_string_lossy();
     #[cfg(target_os = "windows")]
     if let Some(stripped) = raw.strip_prefix(r"\\?\") {
@@ -758,7 +759,16 @@ pub fn run() {
             backup_commands::clean_old_backups,
             backup_commands::delete_backup_file,
             backup_commands::inspect_sqlite_backup_file,
-            backup_commands::get_default_desktop_folder
+            backup_commands::get_default_desktop_folder,
+            offer_attachments_commands::save_offer_attachment,
+            offer_attachments_commands::copy_offer_attachment,
+            offer_attachments_commands::list_offer_attachments,
+            offer_attachments_commands::list_all_offer_attachments,
+            offer_attachments_commands::read_offer_attachment_data_url,
+            offer_attachments_commands::open_offer_attachment,
+            offer_attachments_commands::delete_offer_attachment,
+            offer_attachments_commands::delete_offer_attachments_dir,
+            offer_attachments_commands::get_clipboard_file_paths
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

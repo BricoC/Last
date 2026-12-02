@@ -77,6 +77,7 @@ export class OffersRepository {
    * Crea una nuova offerta/appunto e avvia la sincronizzazione automatica in background
    */
   public async createOffer(params: {
+    id?: string;
     offer_date: string;
     requester: string;
     contact?: string;
@@ -87,7 +88,7 @@ export class OffersRepository {
   }): Promise<OfferRecord> {
     const db = await getDatabase();
     const nowIso = new Date().toISOString();
-    const id = crypto.randomUUID();
+    const id = params.id?.trim() || crypto.randomUUID();
     const status: OfferStatus = params.status || "Da preparare";
     const contact = params.contact ? params.contact.trim() : null;
     const requester = params.requester.trim();

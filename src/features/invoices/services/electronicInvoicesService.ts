@@ -146,10 +146,17 @@ export class ElectronicInvoicesService {
           body: JSON.stringify({ p_header: header, p_lines: lines }),
         });
         if (!response.ok) throw new Error(`HTTP ${response.status}`);
-        await db.execute(
-          "UPDATE supplier_invoices SET cloud_upload_pending = 0, cloud_uploaded_at = $1 WHERE id = $2",
-          [new Date().toISOString(), invoice.id],
-        );
+        if (invoice.project_url == null) {
+          await db.execute(
+            "UPDATE supplier_invoices SET cloud_upload_pending = 0, cloud_uploaded_at = $1, project_url = $2 WHERE id = $3",
+            [new Date().toISOString(), activeProjectUrl, invoice.id],
+          );
+        } else {
+          await db.execute(
+            "UPDATE supplier_invoices SET cloud_upload_pending = 0, cloud_uploaded_at = $1 WHERE id = $2",
+            [new Date().toISOString(), invoice.id],
+          );
+        }
       } catch (error) {
         failures.push(`${invoice.doc_number}: ${error instanceof Error ? error.message : String(error)}`);
       }
@@ -249,7 +256,7 @@ export class ElectronicInvoicesService {
             notes = excluded.notes,
             project_url = excluded.project_url
           WHERE supplier_invoices.cloud_upload_pending = 0
-            AND supplier_invoices.project_url = excluded.project_url
+            AND (supplier_invoices.project_url = excluded.project_url OR supplier_invoices.project_url IS NULL)
             AND (supplier_invoices.cloud_uploaded_at IS NULL
               OR julianday(supplier_invoices.cloud_uploaded_at) < julianday($16));`,
           params: [
@@ -297,7 +304,8 @@ export class ElectronicInvoicesService {
           ON invoice.issuer_key = json_extract(imported.value,'$[0]')
           AND invoice.doc_number = json_extract(imported.value,'$[1]')
           AND invoice.doc_date = json_extract(imported.value,'$[2]')
-        WHERE invoice.cloud_upload_pending = 0 AND invoice.project_url = $2
+        WHERE invoice.cloud_upload_pending = 0
+          AND (invoice.project_url = $2 OR invoice.project_url IS NULL)
           AND (invoice.cloud_uploaded_at IS NULL OR julianday(invoice.cloud_uploaded_at) < julianday($1))
       )`,
       params: [startedAt, activeSyncProjectUrl,
@@ -346,7 +354,7 @@ export class ElectronicInvoicesService {
             discounted_price, total_price, vat_rate
           ) SELECT id,supplier_name,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16
           FROM supplier_invoices WHERE issuer_key = $1 AND doc_number = $2 AND doc_date = $3
-            AND cloud_upload_pending = 0 AND project_url = $18
+            AND cloud_upload_pending = 0 AND (project_url = $18 OR project_url IS NULL)
             AND (cloud_uploaded_at IS NULL OR julianday(cloud_uploaded_at) < julianday($17));`,
           params: [
             ...identity,

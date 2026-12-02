@@ -184,7 +184,7 @@ export class ClientSyncService {
       "SELECT id, business_name, project_url FROM clients WHERE deleted_at IS NOT NULL AND sync_status = 'pending'"
     );
     const matching = pendingDeleted.filter((row) =>
-      matchesActiveSupabaseProject(row.project_url, creds.projectUrl)
+      row.project_url == null || matchesActiveSupabaseProject(row.project_url, creds.projectUrl)
     );
     let syncedCount = 0;
     for (const row of matching) {
@@ -227,7 +227,7 @@ export class ClientSyncService {
     let pushed = 0;
     let queued = 0;
     for (const row of pendingRows) {
-      if (!creds || !matchesActiveSupabaseProject(row.project_url, creds.projectUrl)) continue;
+      if (!creds || (row.project_url != null && !matchesActiveSupabaseProject(row.project_url, creds.projectUrl))) continue;
       const client = await clientRepository.getClientById(row.id);
       if (!client) continue;
       queued++;
@@ -597,7 +597,7 @@ export class ClientSyncService {
     try {
       const creds = await this.getCredentials();
       const clientProjectUrl = (client as Client & { project_url?: string | null }).project_url;
-      if (!matchesActiveSupabaseProject(clientProjectUrl, creds.projectUrl)) {
+      if (clientProjectUrl != null && !matchesActiveSupabaseProject(clientProjectUrl, creds.projectUrl)) {
         return false;
       }
       const localita = formatLocalitaForSupabase(client.city, client.province);
@@ -694,9 +694,10 @@ export class ClientSyncService {
         await db.execute(
           `UPDATE clients SET
             sync_status = CASE WHEN updated_at = $2 THEN 'synced' ELSE sync_status END,
-            pending_previous_name = CASE WHEN updated_at = $2 THEN NULL ELSE $3 END
+            pending_previous_name = CASE WHEN updated_at = $2 THEN NULL ELSE $3 END,
+            project_url = CASE WHEN updated_at = $2 THEN COALESCE(project_url, $4) ELSE project_url END
             WHERE id = $1 AND deleted_at IS NULL AND sync_status = 'pending'`,
-          [client.id, client.updated_at, client.business_name]
+          [client.id, client.updated_at, client.business_name, normalizeSupabaseProjectUrl(creds.projectUrl)]
         );
         return true;
       }

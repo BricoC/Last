@@ -3,6 +3,7 @@ import { isTauri } from "@tauri-apps/api/core";
 import { check, type Update } from "@tauri-apps/plugin-updater";
 import { relaunch } from "@tauri-apps/plugin-process";
 import { getVersion } from "@tauri-apps/api/app";
+import { hasAnyUnsavedChanges, runAllWindowCloseGuards } from "@/shared/stores/useWindowStore";
 
 export type UpdaterStatus =
   | "idle"
@@ -34,7 +35,7 @@ interface AppUpdaterState {
 
 export const useAppUpdaterStore = create<AppUpdaterState>((set, get) => ({
   status: "idle",
-  currentVersion: "0.1.5",
+  currentVersion: "",
   newVersion: null,
   releaseDate: null,
   releaseNotes: null,
@@ -145,7 +146,6 @@ export const useAppUpdaterStore = create<AppUpdaterState>((set, get) => ({
   restartApp: async () => {
     if (!isTauri()) return;
     try {
-      const { hasAnyUnsavedChanges, runAllWindowCloseGuards } = await import("@/shared/stores/useWindowStore");
       if (hasAnyUnsavedChanges()) {
         const allowed = await runAllWindowCloseGuards();
         if (!allowed) return;

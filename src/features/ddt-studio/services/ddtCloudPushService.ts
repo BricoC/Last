@@ -4,6 +4,7 @@ import { applyLocalDatabaseBatch, type SqliteWrite } from "@/shared/data-layer/l
 import { getDatabase } from "@/shared/data-layer/database";
 import {
   matchesActiveSupabaseProject,
+  normalizeSupabaseProjectUrl,
 } from "@/shared/services/supabaseConfigCache";
 import {
   CloudHeader,
@@ -218,14 +219,24 @@ class DdtCloudPushService {
     totalDocumentSubunits: number,
     updatedAt: string,
     syncStatus: "pending" | "synced",
-    snapshotWrite?: SqliteWrite
+    snapshotWrite?: SqliteWrite,
+    options?: {
+      projectUrl?: string | null;
+      resetCloudRestore?: boolean;
+      applyDocumentIdentity?: boolean;
+    }
   ): Promise<{ updatedDoc: LocalDdtRow; updatedItems: LocalDdtItemRow[] }> {
     const db = await getDatabase();
     const h = merged.header;
     const docId = doc.id;
+    const nextProjectUrl = options?.projectUrl ?? doc.project_url ?? null;
+    const applyIdentity = Boolean(options?.applyDocumentIdentity);
+    const resetCloudRestore = Boolean(options?.resetCloudRestore);
 
     const writes: SqliteWrite[] = [{
       sql: `UPDATE ddt_documents SET
+        doc_number = CASE WHEN $28 = 1 THEN $29 ELSE doc_number END,
+        status = CASE WHEN $28 = 1 THEN $30 ELSE status END,
         doc_date = $1, client_name = $2, client_address = $3, client_city = $4,
         client_vat = $5, client_fiscal_code = $6, client_sdi = $7,
         destination_name = $8, destination_city = $9, transport_reason = $10,
@@ -233,7 +244,9 @@ class DdtCloudPushService {
         goods_appearance = $14, carriage_terms = $15, packages_count = $16,
         weight_kg = $17, carrier = $18, internal_notes = $19,
         total_taxable_subunits = $20, total_vat_subunits = $21, total_document_subunits = $22,
-        updated_at = $23, sync_status = $24
+        updated_at = $23, sync_status = $24,
+        project_url = COALESCE(project_url, $31),
+        cloud_restore_requested = CASE WHEN $32 = 1 THEN 0 ELSE cloud_restore_requested END
        WHERE id = $25 AND updated_at IS $26 AND deleted_at IS NULL AND sync_status IS $27`,
       params: [
         h.doc_date,
@@ -261,6 +274,11 @@ class DdtCloudPushService {
         updatedAt,
         syncStatus,
         docId, doc.updated_at, doc.sync_status,
+        applyIdentity ? 1 : 0,
+        h.doc_number,
+        h.status,
+        nextProjectUrl,
+        resetCloudRestore ? 1 : 0,
       ],
       expectedRows: 1,
     }];
@@ -541,11 +559,28 @@ class DdtCloudPushService {
           SELECT 1 FROM ddt_documents WHERE id=$1 AND updated_at=$2 AND doc_number IS $3 AND deleted_at IS NULL AND project_url IS $4)`,
         params: [currentDoc.id, currentDoc.updated_at, currentDoc.doc_number, currentDoc.project_url ?? null],
       },
-      {
-        sql: `UPDATE ddt_documents SET sync_status='synced', cloud_restore_requested=0
-          WHERE id=$1 AND updated_at=$2 AND doc_number IS $3 AND deleted_at IS NULL AND project_url IS $4`,
-        params: [currentDoc.id, currentDoc.updated_at, currentDoc.doc_number, currentDoc.project_url ?? null],
-      },
+      currentDoc.project_url == null
+        ? {
+            sql: `UPDATE ddt_documents SET sync_status='synced', cloud_restore_requested=0,
+                project_url = $4
+              WHERE id=$1 AND updated_at=$2 AND doc_number IS $3 AND deleted_at IS NULL AND project_url IS NULL`,
+            params: [
+              currentDoc.id,
+              currentDoc.updated_at,
+              currentDoc.doc_number,
+              normalizeSupabaseProjectUrl(creds.projectUrl),
+            ],
+          }
+        : {
+            sql: `UPDATE ddt_documents SET sync_status='synced', cloud_restore_requested=0
+              WHERE id=$1 AND updated_at=$2 AND doc_number IS $3 AND deleted_at IS NULL AND project_url IS $4`,
+            params: [
+              currentDoc.id,
+              currentDoc.updated_at,
+              currentDoc.doc_number,
+              currentDoc.project_url,
+            ],
+          },
     ]);
 
     if (wasAutoMerged && typeof window !== "undefined") {
@@ -608,7 +643,11 @@ class DdtCloudPushService {
     }
     const ts = remoteFull.header.ultima_modifica || new Date().toISOString();
     await this.applyMergedSnapshotToLocal(docs[0], remoteSnap, taxSub, vatSub, taxSub + vatSub, ts, "synced",
-      buildDdtSnapshotWrite(docId, ts, remoteSnap));
+      buildDdtSnapshotWrite(docId, ts, remoteSnap), {
+        projectUrl: normalizeSupabaseProjectUrl(creds.projectUrl),
+        resetCloudRestore: true,
+        applyDocumentIdentity: true,
+      });
     if (typeof window !== "undefined") {
       window.dispatchEvent(new CustomEvent("ddt-data-updated"));
     }

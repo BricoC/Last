@@ -1209,14 +1209,34 @@ export class OrderSupabaseService {
 
       // Integrazione/fallback: arricchisce l'elenco con fornitori usati in ordini, listino articoli o fatture
       try {
-        const fallbackQueries = [
-          "SELECT DISTINCT supplier_name as name FROM orders WHERE supplier_name IS NOT NULL AND TRIM(supplier_name) != ''",
-          "SELECT DISTINCT fornitore as name FROM listino_generale WHERE fornitore IS NOT NULL AND TRIM(fornitore) != ''",
-          "SELECT DISTINCT supplier_name as name FROM supplier_invoices WHERE supplier_name IS NOT NULL AND TRIM(supplier_name) != ''",
+        const activeProjectUrl = await resolveActiveSupabaseProjectUrl().catch(() => null);
+        const fallbackQueries: Array<{ sql: string; params: unknown[] }> = [
+          activeProjectUrl
+            ? {
+                sql: "SELECT DISTINCT supplier_name as name FROM orders WHERE supplier_name IS NOT NULL AND TRIM(supplier_name) != '' AND (project_url = $1 OR project_url IS NULL)",
+                params: [activeProjectUrl],
+              }
+            : {
+                sql: "SELECT DISTINCT supplier_name as name FROM orders WHERE supplier_name IS NOT NULL AND TRIM(supplier_name) != ''",
+                params: [],
+              },
+          {
+            sql: "SELECT DISTINCT fornitore as name FROM listino_generale WHERE fornitore IS NOT NULL AND TRIM(fornitore) != ''",
+            params: [],
+          },
+          activeProjectUrl
+            ? {
+                sql: "SELECT DISTINCT supplier_name as name FROM supplier_invoices WHERE supplier_name IS NOT NULL AND TRIM(supplier_name) != '' AND (project_url = $1 OR project_url IS NULL)",
+                params: [activeProjectUrl],
+              }
+            : {
+                sql: "SELECT DISTINCT supplier_name as name FROM supplier_invoices WHERE supplier_name IS NOT NULL AND TRIM(supplier_name) != ''",
+                params: [],
+              },
         ];
         for (const q of fallbackQueries) {
           try {
-            const extra = await db.select<{ name: string }[]>(q);
+            const extra = await db.select<{ name: string }[]>(q.sql, q.params);
             for (const item of extra) {
               const cleanName = item.name?.trim();
               if (cleanName && !map.has(cleanName.toUpperCase())) {

@@ -211,6 +211,7 @@ const CATEGORY_PENDING_SCOPES: Record<string, string[]> = {
   ddt: ["or_logs"],
   offers: ["offers"],
   quotes: ["quotes"],
+  settings: ["riba"],
 };
 
 function getPendingScopesForCategories(categoryIds: string[]): string[] {
@@ -877,7 +878,7 @@ export async function restoreModularBackup(
 
       if (table === "app_users") {
         const activeUser = useUserStore.getState().currentUser;
-        if (activeUser && !activeUser.is_admin) {
+        if (!activeUser?.is_admin) {
           throw new Error("Solo un amministratore può ripristinare gli account utente.");
         }
         if (rows.length > 0) {

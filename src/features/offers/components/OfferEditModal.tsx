@@ -12,11 +12,22 @@ import {
   Zap,
   Clock,
   Plus,
+  Paperclip,
+  Upload,
 } from "lucide-react";
 import type { OfferRecord, OfferStatus } from "../types/offer";
 import { OFFER_STATUSES, OFFER_STATUS_STYLES } from "../types/offer";
 import { cn } from "@/shared/utils/cn";
 import { UnsavedChangesModal } from "@/shared/components/ui/UnsavedChangesModal";
+import { OfferAttachmentsStrip } from "./OfferAttachmentsStrip";
+import {
+  deleteOfferAttachment,
+  deleteOfferAttachmentsDir,
+  handleOfferPasteFiles,
+  listOfferAttachments,
+  saveBrowserFileAttachment,
+  type OfferAttachmentMeta,
+} from "../services/offerAttachmentsService";
 
 interface OfferEditModalProps {
   offer: OfferRecord | null; // null se è in modalità Creazione ("Nuova Offerta")
@@ -31,6 +42,7 @@ interface OfferEditModalProps {
       items_text: string;
       status: OfferStatus;
       is_urgent: number;
+      draftId?: string;
     }
   ) => Promise<void>;
   onToggleArchive?: (id: string, isArchived: boolean) => Promise<void>;
@@ -69,8 +81,14 @@ export const OfferEditModal: React.FC<OfferEditModalProps> = ({
   const [isUrgent, setIsUrgent] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [showUnsavedConfirm, setShowUnsavedConfirm] = useState(false);
+  const [activeOfferId, setActiveOfferId] = useState<string>("");
+  const [attachments, setAttachments] = useState<OfferAttachmentMeta[]>([]);
+  const [attachmentError, setAttachmentError] = useState<string | null>(null);
+  const [isDraggingFiles, setIsDraggingFiles] = useState(false);
 
   const initialSnapshotRef = useRef<string>("");
+  const initialAttachmentKeysRef = useRef<string>("");
+  const fileInputRef = useRef<HTMLInputElement>(null);
 
   // Riferimenti per la navigazione da tastiera tramite TAB ed ENTER
   const dateRef = useRef<HTMLInputElement>(null);
@@ -95,6 +113,23 @@ export const OfferEditModal: React.FC<OfferEditModalProps> = ({
       setStatus(initStatus);
       setIsUrgent(initUrgent);
       setShowUnsavedConfirm(false);
+      setAttachmentError(null);
+      setIsDraggingFiles(false);
+
+      const targetId = offer ? offer.id : crypto.randomUUID();
+      setActiveOfferId(targetId);
+      setAttachments([]);
+      initialAttachmentKeysRef.current = "";
+      if (offer) {
+        void listOfferAttachments(targetId)
+          .then((list) => {
+            setAttachments(list);
+            initialAttachmentKeysRef.current = JSON.stringify(list.map((a) => a.relativePath).sort());
+          })
+          .catch((err) => {
+            console.warn("[OfferEditModal] Errore lettura allegati:", err);
+          });
+      }
 
       initialSnapshotRef.current = JSON.stringify({
         offerDate: initDate,
@@ -110,18 +145,23 @@ export const OfferEditModal: React.FC<OfferEditModalProps> = ({
   const isDirty = useMemo(() => {
     if (!isOpen) return false;
     if (!offer) {
-      // Nuova offerta: considerata dirty solo se l'utente ha iniziato a compilare campi
-      return Boolean(requester.trim() || contact.trim() || itemsText.trim());
+      // Nuova offerta: considerata dirty solo se l'utente ha iniziato a compilare campi o allegato file
+      return Boolean(requester.trim() || contact.trim() || itemsText.trim() || attachments.length > 0);
     }
+    const currentAttachmentKeys = JSON.stringify(attachments.map((a) => a.relativePath).sort());
+    const attachmentsChanged =
+      initialAttachmentKeysRef.current !== "" &&
+      currentAttachmentKeys !== initialAttachmentKeysRef.current;
     return (
       offerDate !== (offer.offer_date || "") ||
       requester.trim() !== (offer.requester || "").trim() ||
       contact.trim() !== (offer.contact || "").trim() ||
       itemsText.trim() !== (offer.items_text || "").trim() ||
       status !== (offer.status || "Da preparare") ||
-      isUrgent !== Boolean(offer.is_urgent)
+      isUrgent !== Boolean(offer.is_urgent) ||
+      attachmentsChanged
     );
-  }, [isOpen, offer, offerDate, requester, contact, itemsText, status, isUrgent]);
+  }, [isOpen, offer, offerDate, requester, contact, itemsText, status, isUrgent, attachments]);
 
   useEffect(() => {
     onDirtyChange?.(isDirty);
@@ -153,6 +193,7 @@ export const OfferEditModal: React.FC<OfferEditModalProps> = ({
         items_text: itemsText.trim(),
         status,
         is_urgent: isUrgent ? 1 : 0,
+        draftId: offer ? undefined : activeOfferId,
       });
       setShowUnsavedConfirm(false);
       onClose();
@@ -163,13 +204,69 @@ export const OfferEditModal: React.FC<OfferEditModalProps> = ({
     } finally {
       setIsSubmitting(false);
     }
-  }, [offer, offerDate, requester, contact, itemsText, status, isUrgent, onSave, onClose]);
+  }, [offer, activeOfferId, offerDate, requester, contact, itemsText, status, isUrgent, onSave, onClose]);
 
   useEffect(() => {
     if (isOpen && onRequestSave) {
       onRequestSave(() => handleSubmit());
     }
   }, [isOpen, onRequestSave, handleSubmit]);
+
+  const handleDiscardAndClose = useCallback(() => {
+    if (!offer && activeOfferId && attachments.length > 0) {
+      void deleteOfferAttachmentsDir(activeOfferId).catch(() => {});
+    }
+    setShowUnsavedConfirm(false);
+    onClose();
+  }, [offer, activeOfferId, attachments.length, onClose]);
+
+  const handleAttachFiles = useCallback(async (files: FileList | File[]) => {
+    if (!activeOfferId || !files || files.length === 0) return;
+    setAttachmentError(null);
+    const added: OfferAttachmentMeta[] = [];
+    try {
+      for (const file of Array.from(files)) {
+        added.push(await saveBrowserFileAttachment(activeOfferId, file));
+      }
+      if (added.length > 0) {
+        setAttachments((prev) => [...prev, ...added]);
+      }
+    } catch (err) {
+      setAttachmentError(err instanceof Error ? err.message : String(err));
+    }
+  }, [activeOfferId]);
+
+  const handlePaste = useCallback(async (e: React.ClipboardEvent) => {
+    if (!activeOfferId) return;
+    // Se incolliamo solo testo dentro input/textarea, lasciamo fare il normale paste di testo
+    const hasFilesInClipboard =
+      (e.clipboardData?.files && e.clipboardData.files.length > 0) ||
+      Array.from(e.clipboardData?.items || []).some((it) => it.kind === "file");
+    const plainText = e.clipboardData?.getData("text/plain") || "";
+    if (!hasFilesInClipboard && plainText.length > 0) {
+      return;
+    }
+    try {
+      const added = await handleOfferPasteFiles(activeOfferId, e.clipboardData);
+      if (added.length > 0) {
+        e.preventDefault();
+        setAttachmentError(null);
+        setAttachments((prev) => [...prev, ...added]);
+      }
+    } catch (err) {
+      setAttachmentError(err instanceof Error ? err.message : String(err));
+    }
+  }, [activeOfferId]);
+
+  const handleRemoveAttachment = useCallback(async (att: OfferAttachmentMeta) => {
+    setAttachmentError(null);
+    try {
+      await deleteOfferAttachment(att.relativePath);
+      setAttachments((prev) => prev.filter((a) => a.relativePath !== att.relativePath));
+    } catch (err) {
+      setAttachmentError(err instanceof Error ? err.message : String(err));
+    }
+  }, []);
 
   const handleRequestClose = useCallback(() => {
     if (isDirty) {
@@ -206,6 +303,9 @@ export const OfferEditModal: React.FC<OfferEditModalProps> = ({
 
   const handleDelete = async () => {
     if (!offer || !onDelete) return;
+    if (!confirm("Sei sicuro di voler eliminare questa offerta? Verrà conservata nel Cestino (10 voci max).")) {
+      return;
+    }
     setIsSubmitting(true);
     try {
       await onDelete(offer.id);
@@ -275,8 +375,32 @@ export const OfferEditModal: React.FC<OfferEditModalProps> = ({
       onClick={handleRequestClose}
     >
       <div
-        className="w-[96vw] max-w-6xl h-[92vh] max-h-[92vh] rounded-xl border border-[var(--border)] bg-[var(--card)] shadow-2xl flex flex-col overflow-hidden text-[var(--foreground)]"
+        className={cn(
+          "relative w-[96vw] max-w-6xl h-[92vh] max-h-[92vh] rounded-xl border bg-[var(--card)] shadow-2xl flex flex-col overflow-hidden text-[var(--foreground)] transition-colors",
+          isDraggingFiles ? "border-blue-500 ring-2 ring-blue-500/40" : "border-[var(--border)]",
+        )}
         onClick={(e) => e.stopPropagation()}
+        onPaste={(e) => void handlePaste(e)}
+        onDragOver={(e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          setIsDraggingFiles(true);
+        }}
+        onDragLeave={(e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+            setIsDraggingFiles(false);
+          }
+        }}
+        onDrop={(e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          setIsDraggingFiles(false);
+          if (e.dataTransfer?.files?.length) {
+            void handleAttachFiles(e.dataTransfer.files);
+          }
+        }}
       >
         {/* Header Modale */}
         <div className="flex items-center justify-between border-b border-[var(--border)] px-6 py-3.5 bg-[var(--background)]/60 shrink-0">
@@ -498,7 +622,55 @@ export const OfferEditModal: React.FC<OfferEditModalProps> = ({
               value={itemsText}
               onChange={(e) => setItemsText(e.target.value)}
               onKeyDown={handleKeyDownItems}
-              className="flex-1 w-full p-4 text-sm font-mono rounded-lg border border-[var(--border)] bg-[var(--background)] text-white focus:outline-hidden focus:border-[var(--primary)] leading-relaxed resize-y select-text min-h-[220px]"
+              className="flex-1 w-full p-4 text-sm font-mono rounded-lg border border-[var(--border)] bg-[var(--background)] text-white focus:outline-hidden focus:border-[var(--primary)] leading-relaxed resize-y select-text min-h-[170px]"
+            />
+          </div>
+
+          {/* Allegati (Immagini, PDF, Excel, Testo) - Ctrl+V o Drag & Drop */}
+          <div className="rounded-lg border border-dashed border-[var(--border)] bg-[var(--background)]/40 px-3 py-2.5 shrink-0 space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-xs">
+                <Paperclip className="w-3.5 h-3.5 text-blue-400" />
+                <span className="font-semibold text-[var(--foreground)]">
+                  Allegati ({attachments.length})
+                </span>
+                <span className="text-[11px] text-[var(--muted-foreground)]">
+                  Premi <kbd className="px-1 py-0.5 rounded bg-zinc-800 text-zinc-300 font-bold border border-zinc-700">Ctrl+V</kbd> per incollare immagini/file oppure trascinali qui
+                </span>
+              </div>
+              <div className="flex items-center gap-2">
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  multiple
+                  className="hidden"
+                  onChange={(e) => {
+                    if (e.target.files?.length) {
+                      void handleAttachFiles(e.target.files);
+                      e.target.value = "";
+                    }
+                  }}
+                />
+                <button
+                  type="button"
+                  onClick={() => fileInputRef.current?.click()}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border border-[var(--border)] bg-[var(--card)] hover:bg-zinc-800 text-xs font-medium text-zinc-200 transition-colors cursor-pointer"
+                >
+                  <Upload className="w-3.5 h-3.5 text-blue-400" />
+                  <span>Allega file</span>
+                </button>
+              </div>
+            </div>
+
+            {attachmentError && (
+              <div className="text-[11px] text-red-400 bg-red-950/40 border border-red-500/30 rounded px-2.5 py-1">
+                {attachmentError}
+              </div>
+            )}
+
+            <OfferAttachmentsStrip
+              attachments={attachments}
+              onRemove={(att) => void handleRemoveAttachment(att)}
             />
           </div>
 
@@ -586,10 +758,7 @@ export const OfferEditModal: React.FC<OfferEditModalProps> = ({
         onSave={async () => {
           await handleSubmit();
         }}
-        onDiscard={() => {
-          setShowUnsavedConfirm(false);
-          onClose();
-        }}
+        onDiscard={handleDiscardAndClose}
         onCancel={() => {
           setShowUnsavedConfirm(false);
         }}

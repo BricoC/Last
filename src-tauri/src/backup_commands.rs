@@ -363,6 +363,7 @@ pub async fn copy_database_file(
     stage.capture(&mut source).await?;
     source.close().await.map_err(|error| error.to_string())?;
     stage.store_order_queue(&order_queue).await?;
+    stage.strip_rebuildable_caches().await?;
     stage.validate(false).await?;
     stage.install(target)
 }

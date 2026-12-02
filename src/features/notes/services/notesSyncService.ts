@@ -130,7 +130,7 @@ export class NotesSyncService {
       let pushError: string | null = null;
 
       for (const item of pendings) {
-        if (!matchesActiveSupabaseProject(item.project_url, activeProjectUrl)) continue;
+        if (item.project_url && !matchesActiveSupabaseProject(item.project_url, activeProjectUrl)) continue;
         const payload = {
           local_id: item.id,
           title: item.title,
