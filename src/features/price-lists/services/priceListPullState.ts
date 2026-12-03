@@ -48,8 +48,13 @@ export function priceListPullWrites(
   return writes;
 }
 
-export function reconcilePriceListId(table: LocalPriceList, oldId: string, cloudId: string): SqliteWrite[] {
-  if (!oldId || oldId === cloudId || /^(gen_|var_|cli_)\d+$/.test(oldId)) return [];
+export function reconcilePriceListId(
+  table: LocalPriceList,
+  oldId: string,
+  cloudId: string,
+  allowCanonicalRemap = false,
+): SqliteWrite[] {
+  if (!oldId || oldId === cloudId || (!allowCanonicalRemap && /^(gen_|var_|cli_)\d+$/.test(oldId))) return [];
   return [
     {
       sql: `DELETE FROM ${table} WHERE id = $1 AND EXISTS (

@@ -126,7 +126,9 @@ export const DDTEmailSendModal: React.FC<DDTEmailSendModalProps> = ({
     <>
       <div
         className="fixed inset-0 z-50 bg-black/75 backdrop-blur-xs flex items-center justify-center p-4 animate-fadeIn select-none"
-        onClick={onClose}
+        onClick={() => {
+          if (!generatingProgress) onClose();
+        }}
       >
         <div
           className="bg-[var(--card)] border border-[var(--border)] rounded-xl shadow-2xl max-w-xl w-full text-[var(--foreground)] relative flex flex-col max-h-[90vh] overflow-hidden"

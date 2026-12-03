@@ -671,7 +671,7 @@ fn copy_files_to_clipboard(paths: Vec<String>) -> Result<(), String> {
                     }}
                 }}
                 if ($valid.Count -gt 0) {{
-                    Set-Clipboard -Path $valid
+                    Set-Clipboard -LiteralPath $valid
                 }}
             }}
             "#,

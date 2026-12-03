@@ -59,8 +59,8 @@ export class OrderExcelService {
           supplier_name: safeText(item.supplier_name),
           article_code: safeText(item.article_code),
           description: safeText(item.description),
-          quantity: item.quantity,
-          price: item.price,
+          quantity: safeText(item.quantity),
+          price: safeText(item.price),
           ordered_date: safeText(item.ordered_date || ''),
           notes: safeText(item.notes || ''),
         });

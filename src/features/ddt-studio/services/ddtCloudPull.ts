@@ -160,6 +160,8 @@ export async function pullDdtChanges(projectUrl: string, anonKey: string) {
   const saveChanges = async (changes: DdtChange[], nextRevision?: string) => {
     const writes: SqliteWrite[] = [];
     const inPageDeletedIds = new Set<string>();
+    const inPageChangeById = new Map(changes.map((c) => [c.id, c]));
+    const clearedNumbersInPage = new Set<string>();
     for (const change of changes) {
       if (!change.id || (!change.document && !change.deletedAt)) throw new Error("Modifica DDT cloud incompleta");
       const doc = change.document;
@@ -171,7 +173,26 @@ export async function pullDdtChanges(projectUrl: string, anonKey: string) {
         [change.id, doc?.header.anno ?? null, doc?.header.numero ?? null],
       );
       const local = candidates.find((row) => row.id === change.id);
-      const other = candidates.find((row) => row.id !== change.id && !inPageDeletedIds.has(row.id));
+      const rawOther = candidates.find((row) => row.id !== change.id && !inPageDeletedIds.has(row.id) && !clearedNumbersInPage.has(row.id));
+      const otherPeerChange = rawOther ? inPageChangeById.get(rawOther.id) : undefined;
+      const otherFreedInSamePage = Boolean(
+        rawOther &&
+        rawOther.sync_status === "synced" &&
+        (!rawOther.project_url || normalizeSupabaseProjectUrl(rawOther.project_url) === project) &&
+        otherPeerChange &&
+        (Boolean(otherPeerChange.deletedAt) ||
+          (otherPeerChange.document &&
+            (Number(otherPeerChange.document.header.anno) !== rawOther.year ||
+              Number(otherPeerChange.document.header.numero) !== rawOther.doc_number)))
+      );
+      const other = otherFreedInSamePage ? undefined : rawOther;
+      if (otherFreedInSamePage && rawOther && doc) {
+        clearedNumbersInPage.add(rawOther.id);
+        writes.push({
+          sql: "UPDATE ddt_documents SET doc_number = NULL WHERE id = $1 AND sync_status = 'synced' AND deleted_at IS NULL",
+          params: [rawOther.id],
+        });
+      }
       const isIdenticalLegacyRestored = Boolean(
         !local &&
         other &&

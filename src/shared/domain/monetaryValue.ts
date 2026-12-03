@@ -29,7 +29,8 @@ export class MonetaryValue {
     } else if (typeof value === "string") {
       this.d = MonetaryValue.parseItalianOrStandard(value);
     } else {
-      this.d = new Decimal(value || 0);
+      const dec = new Decimal(value || 0);
+      this.d = dec.isFinite() ? dec : new Decimal(0);
     }
   }
 
@@ -89,7 +90,8 @@ export class MonetaryValue {
     }
 
     try {
-      return new Decimal(clean);
+      const dec = new Decimal(clean);
+      return dec.isFinite() ? dec : new Decimal(0);
     } catch {
       return new Decimal(0);
     }
@@ -99,7 +101,8 @@ export class MonetaryValue {
     if (val === null || val === undefined || val === "") return new Decimal(0);
     if (val instanceof MonetaryValue) return val.d;
     if (typeof val === "string") return MonetaryValue.parseItalianOrStandard(val);
-    return new Decimal(val);
+    const dec = new Decimal(val);
+    return dec.isFinite() ? dec : new Decimal(0);
   }
 
   public plus(other: Decimal.Value | MonetaryValue): MonetaryValue {
@@ -229,8 +232,26 @@ export function safeMoney(val?: any): MonetaryValue {
   }
   if (typeof val === "object" && val.d) {
     try {
-      const dec = new Decimal(val);
-      return new MonetaryValue(dec);
+      const raw = val.d;
+      let dec: Decimal;
+      if (
+        typeof raw === "object" &&
+        raw !== null &&
+        Array.isArray(raw.d) &&
+        typeof raw.s === "number" &&
+        typeof raw.e === "number"
+      ) {
+        dec = Object.assign(new Decimal(0), { d: raw.d, s: raw.s, e: raw.e });
+      } else if (
+        Array.isArray(raw) &&
+        typeof val.s === "number" &&
+        typeof val.e === "number"
+      ) {
+        dec = Object.assign(new Decimal(0), { d: raw, s: val.s, e: val.e });
+      } else {
+        dec = new Decimal(raw);
+      }
+      return dec.isFinite() ? new MonetaryValue(dec) : new MonetaryValue(0);
     } catch {
       return new MonetaryValue(0);
     }

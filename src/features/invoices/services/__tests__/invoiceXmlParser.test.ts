@@ -183,4 +183,66 @@ describe("invoiceXmlParser", () => {
     expect(results[0].items[2].discounted_price).toBe(40);
     expect(results[0].items[2].discount_1).toBe(20);
   });
+
+  it("extracts all multi-chunk BER octet strings in .p7m (AUD-13)", () => {
+    const part1 = new TextEncoder().encode("<FatturaElettronica>");
+    const part2 = new TextEncoder().encode("<Numero>BER-2</Numero></FatturaElettronica>");
+    const oid = [0x06, 0x09, 0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x07, 0x01];
+    // Indefinite [0] (0xA0 0x80) -> Indefinite OCTET STRING (0x24 0x80) -> two definite 0x04 chunks -> 0x00 0x00 -> 0x00 0x00
+    const ber = new Uint8Array([
+      0x30, 0x80,
+      ...oid,
+      0xa0, 0x80,
+      0x24, 0x80,
+      0x04, part1.length, ...part1,
+      0x04, part2.length, ...part2,
+      0x00, 0x00,
+      0x00, 0x00,
+      0x00, 0x00,
+    ]);
+
+    const xml = extractInvoiceXmlText(ber, "multi.xml.p7m");
+    expect(xml).toBe("<FatturaElettronica><Numero>BER-2</Numero></FatturaElettronica>");
+  });
+
+  it("negates positive line amounts on TD04 credit notes (AUD-13)", () => {
+    globalThis.DOMParser = MiniDomParser as unknown as typeof DOMParser;
+    const td04Xml = `<?xml version="1.0" encoding="UTF-8"?>
+<p:FatturaElettronica xmlns:p="http://ivaservizi.agenziaentrate.gov.it/docs/xsd/fatture/v1.2">
+  <FatturaElettronicaHeader>
+    <CedentePrestatore>
+      <DatiAnagrafici>
+        <IdFiscaleIVA><IdCodice>01234567890</IdCodice></IdFiscaleIVA>
+        <Anagrafica><Denominazione>FORNITORE NC SRL</Denominazione></Anagrafica>
+      </DatiAnagrafici>
+    </CedentePrestatore>
+  </FatturaElettronicaHeader>
+  <FatturaElettronicaBody>
+    <DatiGenerali>
+      <DatiGeneraliDocumento>
+        <TipoDocumento>TD04</TipoDocumento>
+        <Data>2026-12-01</Data>
+        <Numero>NC-1</Numero>
+        <ImportoTotaleDocumento>122.00</ImportoTotaleDocumento>
+      </DatiGeneraliDocumento>
+    </DatiGenerali>
+    <DatiBeniServizi>
+      <DettaglioLinee>
+        <NumeroLinea>1</NumeroLinea>
+        <Descrizione>RESO MERCE</Descrizione>
+        <Quantita>2</Quantita>
+        <PrezzoUnitario>50.00</PrezzoUnitario>
+        <PrezzoTotale>100.00</PrezzoTotale>
+        <AliquotaIVA>22.00</AliquotaIVA>
+      </DettaglioLinee>
+    </DatiBeniServizi>
+  </FatturaElettronicaBody>
+</p:FatturaElettronica>`;
+
+    const [res] = parseInvoiceXmlAll(td04Xml, "nc.xml");
+    expect(res.invoice.total_amount).toBe(-122);
+    expect(res.items[0].unit_price).toBe(-50);
+    expect(res.items[0].discounted_price).toBe(-50);
+    expect(res.items[0].total_price).toBe(-100);
+  });
 });

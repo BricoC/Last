@@ -125,6 +125,7 @@ pub(crate) mod dpapi {
         let plain =
             unsafe { std::slice::from_raw_parts(output.pb_data, output.cb_data as usize).to_vec() };
         unsafe {
+            std::ptr::write_bytes(output.pb_data, 0, output.cb_data as usize);
             LocalFree(output.pb_data as *mut c_void);
         }
         Ok(plain)
@@ -142,14 +143,37 @@ pub(crate) mod dpapi {
     }
 }
 
+fn zeroize_vec(buf: &mut Vec<u8>) {
+    for b in buf.iter_mut() {
+        unsafe { std::ptr::write_volatile(b, 0) };
+    }
+    std::sync::atomic::compiler_fence(std::sync::atomic::Ordering::SeqCst);
+    buf.clear();
+}
+
 fn write_session_to_path(path: &PathBuf, session: &StoredSupabaseSession) -> Result<(), String> {
-    let json = serde_json::to_vec(session).map_err(|_| "Sessione non serializzabile")?;
-    let protected = dpapi::protect(&json)?;
+    use std::io::Write;
+    let mut json = serde_json::to_vec(session).map_err(|_| "Sessione non serializzabile")?;
+    let protected_res = dpapi::protect(&json);
+    zeroize_vec(&mut json);
+    let protected = protected_res?;
     let directory = path.parent().ok_or("Cartella sessione non valida")?;
     fs::create_dir_all(directory).map_err(|_| "Impossibile creare la cartella sessione")?;
     let temporary = path.with_extension("bin.tmp");
-    fs::write(&temporary, protected).map_err(|_| "Impossibile scrivere la sessione protetta")?;
-    fs::rename(&temporary, path).map_err(|_| "Impossibile aggiornare la sessione protetta")?;
+    let write_res = (|| -> Result<(), std::io::Error> {
+        let mut f = fs::File::create(&temporary)?;
+        f.write_all(&protected)?;
+        f.sync_all()?;
+        Ok(())
+    })();
+    if write_res.is_err() {
+        let _ = fs::remove_file(&temporary);
+        return Err("Impossibile scrivere la sessione protetta".into());
+    }
+    if fs::rename(&temporary, path).is_err() {
+        let _ = fs::remove_file(&temporary);
+        return Err("Impossibile aggiornare la sessione protetta".into());
+    }
     Ok(())
 }
 
@@ -163,9 +187,10 @@ fn read_session_from_path(path: &PathBuf) -> Result<Option<StoredSupabaseSession
         return Err("File di sessione troppo grande".into());
     }
     let encrypted = fs::read(path).map_err(|_| "Impossibile leggere la sessione salvata")?;
-    let plain = dpapi::unprotect(&encrypted)?;
-    let session: StoredSupabaseSession =
-        serde_json::from_slice(&plain).map_err(|_| "Sessione salvata non valida")?;
+    let mut plain = dpapi::unprotect(&encrypted)?;
+    let parsed_res = serde_json::from_slice::<StoredSupabaseSession>(&plain);
+    zeroize_vec(&mut plain);
+    let session = parsed_res.map_err(|_| "Sessione salvata non valida")?;
     if session.project_url.trim().is_empty() || session.email.trim().is_empty() {
         return Ok(None);
     }

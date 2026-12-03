@@ -110,4 +110,10 @@ describe("supabaseSchemaSql", () => {
     expect(FULL_SUPABASE_SCHEMA_SQL).toContain("invoice_id IS NULL");
     expect(FULL_SUPABASE_SCHEMA_SQL).toContain("last_replace_supplier_invoice_v2");
   });
+
+  it("grants EXECUTE on last_invoice_issuer_key to authenticated role (AUD-01)", () => {
+    expect(FULL_SUPABASE_SCHEMA_SQL).toContain(
+      "GRANT EXECUTE ON FUNCTION public.last_invoice_issuer_key(text, text, text) TO authenticated;"
+    );
+  });
 });

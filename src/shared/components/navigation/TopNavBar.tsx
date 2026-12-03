@@ -155,6 +155,7 @@ export const TopNavBar: React.FC = () => {
   const autoSyncTimerRef = useRef<number | null>(null);
   const autoSyncFailuresRef = useRef<number>(0);
   const isSyncingRef = useRef<boolean>(false);
+  const fetchCloudStatusInFlightRef = useRef<Promise<void> | null>(null);
 
   const [lastSyncTime, setLastSyncTime] = useState<string | null>(() => {
     const stored = localStorage.getItem("last_supabase_sync_timestamp");
@@ -168,48 +169,56 @@ export const TopNavBar: React.FC = () => {
   });
 
   const fetchCloudStatus = async (force = false) => {
-    setIsCheckingCloudStatus(true);
-    try {
-      const s = await cloudSyncStatusService.getStatus(force);
-      setCloudStatus(s);
-      if (s.localLastSyncDate) {
-        const d = s.localLastSyncDate;
-        setLastSyncTime(`${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`);
-      } else {
-        setLastSyncTime(null);
-      }
-
-      // Auto-sync silenzioso a basso consumo (Supabase Free):
-      // aggiorna automaticamente in background solo quando ci sono dati pendenti.
-      // Cooldown rapido (15s) per modifiche locali da inviare, 120s per soli aggiornamenti remoti,
-      // e backoff a 5 minuti in caso di errori ripetuti per evitare loop/consumo eccessivo.
-      const now = Date.now();
-      const activeSessionEmail = getSupabaseSessionEmail();
-      if (autoSyncTimerRef.current !== null) {
-        window.clearTimeout(autoSyncTimerRef.current);
-        autoSyncTimerRef.current = null;
-      }
-      const hasPending = Boolean(s.hasPendingRemoteChanges || s.hasPendingLocalChanges);
-      if (!hasPending) {
-        autoSyncFailuresRef.current = 0;
-      } else if (s.canAutoSync && activeSessionEmail) {
-        const cooldownMs =
-          autoSyncFailuresRef.current > 0
-            ? 300_000
-            : s.hasPendingLocalChanges
-            ? 15_000
-            : 120_000;
-        const wait = Math.max(0, cooldownMs - (now - lastAutoSyncAtRef.current));
-        if (wait || isSyncingRef.current) {
-          autoSyncTimerRef.current = window.setTimeout(() => void fetchCloudStatus(true), Math.max(2000, wait));
-        } else {
-          lastAutoSyncAtRef.current = now;
-          void handleManualSync(true);
-        }
-      }
-    } finally {
-      setIsCheckingCloudStatus(false);
+    if (fetchCloudStatusInFlightRef.current && !force) {
+      return fetchCloudStatusInFlightRef.current;
     }
+    const run = (async () => {
+      setIsCheckingCloudStatus(true);
+      try {
+        const s = await cloudSyncStatusService.getStatus(force);
+        setCloudStatus(s);
+        if (s.localLastSyncDate) {
+          const d = s.localLastSyncDate;
+          setLastSyncTime(`${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`);
+        } else {
+          setLastSyncTime(null);
+        }
+
+        // Auto-sync silenzioso a basso consumo (Supabase Free):
+        // aggiorna automaticamente in background solo quando ci sono dati pendenti.
+        // Cooldown rapido (15s) per modifiche locali da inviare, 120s per soli aggiornamenti remoti,
+        // e backoff a 5 minuti in caso di errori ripetuti per evitare loop/consumo eccessivo.
+        const now = Date.now();
+        const activeSessionEmail = getSupabaseSessionEmail();
+        if (autoSyncTimerRef.current !== null) {
+          window.clearTimeout(autoSyncTimerRef.current);
+          autoSyncTimerRef.current = null;
+        }
+        const hasPending = Boolean(s.hasPendingRemoteChanges || s.hasPendingLocalChanges);
+        if (!hasPending) {
+          autoSyncFailuresRef.current = 0;
+        } else if (s.canAutoSync && activeSessionEmail) {
+          const cooldownMs =
+            autoSyncFailuresRef.current > 0
+              ? 300_000
+              : s.hasPendingLocalChanges
+              ? 15_000
+              : 120_000;
+          const wait = Math.max(0, cooldownMs - (now - lastAutoSyncAtRef.current));
+          if (wait || isSyncingRef.current) {
+            autoSyncTimerRef.current = window.setTimeout(() => void fetchCloudStatus(true), Math.max(2000, wait));
+          } else {
+            lastAutoSyncAtRef.current = now;
+            void handleManualSync(true);
+          }
+        }
+      } finally {
+        setIsCheckingCloudStatus(false);
+        fetchCloudStatusInFlightRef.current = null;
+      }
+    })();
+    fetchCloudStatusInFlightRef.current = run;
+    return run;
   };
 
   const handleMouseEnter = () => {

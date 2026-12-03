@@ -225,6 +225,40 @@ class CloudSyncStatusService {
         if (pending.emailSettings) pendingLocalLabels.push("Impostazioni email");
         if (pending.queue) pendingLocalLabels.push("Operazioni in coda");
       }
+      try {
+        const { readOrderQueueFromSqlite } = await import("@/shared/data-layer/orderQueueBackup");
+        const orderQueue = await readOrderQueueFromSqlite(db);
+        const hasPendingOrderQueue = orderQueue.some(
+          (item) =>
+            !item.projectUrl ||
+            (activeProjectUrl && normalizeSupabaseProjectUrl(item.projectUrl) === activeProjectUrl)
+        );
+        if (hasPendingOrderQueue && !pendingLocalLabels.includes("Ordini")) {
+          pendingLocalLabels.push("Ordini (coda offline)");
+        }
+      } catch {
+        // Tabella order_offline_queue non ancora creata su DB vuoto
+      }
+      if (activeProjectUrl) {
+        try {
+          const [otherProj] = await db.select<{ hasOther: number }[]>(
+            `SELECT (
+              EXISTS(SELECT 1 FROM clients WHERE sync_status = 'pending' AND project_url IS NOT NULL AND project_url != $1)
+              OR EXISTS(SELECT 1 FROM quotes WHERE sync_status = 'pending' AND project_url IS NOT NULL AND project_url != $1)
+              OR EXISTS(SELECT 1 FROM offers WHERE sync_status = 'pending' AND project_url IS NOT NULL AND project_url != $1)
+              OR EXISTS(SELECT 1 FROM notes WHERE sync_status = 'pending' AND project_url IS NOT NULL AND project_url != $1)
+              OR EXISTS(SELECT 1 FROM orders WHERE sync_status = 'pending' AND project_url IS NOT NULL AND project_url != $1)
+              OR EXISTS(SELECT 1 FROM pending_cloud_operations WHERE project_url IS NOT NULL AND project_url != $1)
+            ) AS hasOther`,
+            [activeProjectUrl]
+          );
+          if (otherProj?.hasOther) {
+            pendingLocalLabels.push("Altro progetto");
+          }
+        } catch {
+          // Ignora su mock o schema parziali
+        }
+      }
       hasPendingLocalChanges = pendingLocalLabels.length > 0;
       try {
         const recentRows = await db.select<RecentActivityItem[]>(
@@ -244,8 +278,8 @@ class CloudSyncStatusService {
              SELECT 'Offerte' AS area, COALESCE(NULLIF(requester, ''), 'Offerta') AS label, updated_at AS timestamp
                FROM offers
              UNION ALL
-             SELECT 'Clienti' AS area, name AS label, updated_at AS timestamp
-               FROM clients
+             SELECT 'Clienti' AS area, COALESCE(NULLIF(business_name, ''), 'Cliente') AS label, updated_at AS timestamp
+               FROM clients WHERE deleted_at IS NULL
              UNION ALL
              SELECT 'Listino Gen.' AS area, COALESCE(NULLIF(codice_articolo, ''), descrizione) AS label, updated_at AS timestamp
                FROM listino_generale WHERE updated_at IS NOT NULL AND updated_at != ''
@@ -350,6 +384,28 @@ class CloudSyncStatusService {
           remoteLatestListino = { code: row.codice_articolo || "", description: row.descrizione || "", updatedAt: row.updated_at };
         }
         registerActivity(row.updated_at, table === "listini_clienti" ? "Listini Clienti" : "Listino Generale");
+      }
+      if (!hasPendingRemoteChanges) {
+        const deletionChecks = await Promise.allSettled(
+          listTables
+            .filter((table) => {
+              const cursor = priceState.get(table);
+              return Boolean(cursor && /^\d+$/.test(cursor));
+            })
+            .map(async (table) => {
+              const cursor = priceState.get(table)!;
+              const delRes = await supabaseFetch(
+                `${projectUrl}/rest/v1/listini_eliminazioni?select=revision&table_name=eq.${table}&revision=gt.${encodeURIComponent(cursor)}&limit=1`,
+                { headers },
+              );
+              if (!delRes.ok) return false;
+              const rows = await delRes.json();
+              return Array.isArray(rows) && rows.length > 0;
+            }),
+        );
+        if (deletionChecks.some((r) => r.status === "fulfilled" && r.value)) {
+          hasPendingRemoteChanges = true;
+        }
       }
 
       const recentFeeds: Array<{

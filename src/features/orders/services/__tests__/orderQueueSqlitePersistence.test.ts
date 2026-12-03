@@ -141,4 +141,34 @@ describe("OrderSupabaseService - SQLite order_offline_queue persistence", () => 
       .all();
     expect(remainingRows).toEqual([]);
   });
+
+  it("preserva la coda SQLite esistente su cold start offline (AUD-03)", async () => {
+    const firstSession = new OrderSupabaseService();
+    Object.defineProperty(globalThis, "navigator", {
+      value: { onLine: false },
+      configurable: true,
+    });
+    await firstSession.saveOrder({
+      id: "ord_existing_1",
+      description: "Primo ordine",
+      supplier_name: "Fornitore 1",
+    } as unknown as OrderItem, true);
+
+    // Nuova istanza senza chiamare esplicitamente hydrateOfflineQueue()
+    const coldSession = new OrderSupabaseService();
+    await coldSession.saveOrder({
+      id: "ord_new_2",
+      description: "Secondo ordine",
+      supplier_name: "Fornitore 2",
+    } as unknown as OrderItem, true);
+
+    const persistedRows = sqliteRef.db!
+      .prepare("SELECT item_json FROM order_offline_queue ORDER BY sequence ASC")
+      .all() as { item_json: string }[];
+    expect(persistedRows).toHaveLength(2);
+    expect(persistedRows.map((r) => JSON.parse(r.item_json).targetId)).toEqual([
+      "ord_existing_1",
+      "ord_new_2",
+    ]);
+  });
 });

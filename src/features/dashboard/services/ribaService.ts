@@ -8,6 +8,7 @@ import {
   resolveActiveSupabaseProjectUrl,
 } from "@/shared/services/supabaseConfigCache";
 import { getDatabase } from "@/shared/data-layer/database";
+import { applyLocalDatabaseBatch, type SqliteWrite } from "@/shared/data-layer/localDatabaseBatch";
 import { flushPendingCloudOperations, pendingCloudWrite } from "@/shared/data-layer/pendingCloudOperations";
 
 export interface RibaDeadlineInfo {
@@ -288,37 +289,58 @@ export async function registerRibaPayment(
     projectUrl !== undefined
       ? normalizeSupabaseProjectUrl(projectUrl)
       : await resolveActiveSupabaseProjectUrl().catch(() => null);
-  const [sqlite, remote] = await Promise.all([
-    saveSqliteRibaPaid(deadlineKey, deadlineStr, sentAt, resolvedProjectUrl),
-    saveRemoteRibaPaid(deadlineKey, deadlineStr, sentAt),
-  ]);
+  const remote = await saveRemoteRibaPaid(deadlineKey, deadlineStr, sentAt);
+  const now = new Date().toISOString();
+  const payload = JSON.stringify({
+    deadlineKey,
+    deadlineStr,
+    isPaid: true,
+    sentAt,
+  });
+  const writes: SqliteWrite[] = [
+    {
+      sql: `INSERT INTO app_preferences (key, value, updated_at)
+       VALUES ($1, $2, $3)
+       ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
+      params: [buildRibaStorageKey(deadlineKey, resolvedProjectUrl), payload, now],
+    },
+    remote
+      ? {
+          sql: "DELETE FROM pending_cloud_operations WHERE scope = 'riba' AND record_id = $1 AND (project_url = $2 OR ($2 IS NULL AND project_url IS NULL))",
+          params: [deadlineKey, resolvedProjectUrl],
+        }
+      : pendingCloudWrite(
+          "riba",
+          deadlineKey,
+          "mark_paid",
+          { deadlineKey, deadlineStr, sentAt },
+          resolvedProjectUrl,
+        ),
+  ];
+
+  let sqlite = false;
+  try {
+    if (typeof window !== "undefined" && "__TAURI_INTERNALS__" in window) {
+      await applyLocalDatabaseBatch(writes);
+      sqlite = true;
+    } else {
+      const db = await getDatabase();
+      const res0 = await db.execute(writes[0].sql, writes[0].params);
+      sqlite = res0?.rowsAffected === 1;
+      if (sqlite || remote) {
+        try {
+          await db.execute(writes[1].sql, writes[1].params);
+        } catch {
+          // Tabella coda non disponibile in alcuni harness test minimali
+        }
+      }
+    }
+  } catch {
+    sqlite = false;
+  }
+
   if (sqlite || remote) {
     saveLocalRibaPaid(deadlineKey, deadlineStr, sentAt, resolvedProjectUrl);
-  }
-  if (sqlite && !remote) {
-    try {
-      const db = await getDatabase();
-      const op = pendingCloudWrite(
-        "riba",
-        deadlineKey,
-        "mark_paid",
-        { deadlineKey, deadlineStr, sentAt },
-        resolvedProjectUrl,
-      );
-      await db.execute(op.sql, op.params);
-    } catch {
-      // Tabella coda non disponibile in alcuni harness test minimali
-    }
-  } else if (remote) {
-    try {
-      const db = await getDatabase();
-      await db.execute(
-        "DELETE FROM pending_cloud_operations WHERE scope = 'riba' AND record_id = $1",
-        [deadlineKey],
-      );
-    } catch {
-      // Ignora se tabella non presente
-    }
   }
   return { confirmed: sqlite || remote, remote };
 }

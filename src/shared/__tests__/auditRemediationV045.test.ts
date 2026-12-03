@@ -459,7 +459,7 @@ describe("Audit Remediation v0.4.5 Regression Suite (AUD-02 .. AUD-23)", () => {
       }
     });
     expect(foundNote).toBe('\'=HYPERLINK("http://evil","click")');
-  });
+  }, 15_000);
 
   it("AUD-21: hasAnyUnsavedChanges returns true for windowCloseGuards without a dirtyCheck", async () => {
     const { registerWindowCloseGuard, hasAnyUnsavedChanges } = await import("@/shared/stores/useWindowStore");

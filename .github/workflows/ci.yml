@@ -36,6 +36,9 @@ jobs:
       - name: Install Node Dependencies
         run: npm ci
 
+      - name: Run npm Security Audit
+        run: npm audit --omit=dev --audit-level=high
+
       - name: Run TypeScript Tests & Coverage
         run: npm run test:coverage
 
@@ -53,3 +56,9 @@ jobs:
 
       - name: Run Clippy
         run: cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets --all-features --locked -- -D warnings
+
+      - name: Install cargo-audit
+        uses: taiki-e/install-action@cargo-audit
+
+      - name: Run Cargo Security Audit
+        run: cargo audit -f src-tauri/Cargo.lock

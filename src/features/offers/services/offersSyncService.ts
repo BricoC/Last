@@ -254,14 +254,19 @@ export class OffersSyncService {
         pushed++;
       }
 
-      // 2. PULL: Scarica tutte le offerte remote con paginazione completa
+      // 2. PULL: Scarica tutte le offerte remote con paginazione keyset (id.gt) immune a inserimenti/cancellazioni concorrenti
       const remoteList: RemoteOfferRow[] = [];
-      let expectedRemoteTotal: number | null = null;
-      for (let offset = 0; ; offset += REMOTE_PULL_LIMIT) {
+      let initialRemoteTotal: number | null = null;
+      let latestRemoteTotal: number | null = null;
+      let lastId = 0;
+      for (;;) {
         const pullUrl = new URL(
-          `/rest/v1/offerte?select=*&order=id.asc&limit=${REMOTE_PULL_LIMIT}&offset=${offset}`,
+          `/rest/v1/offerte?select=*&order=id.asc&limit=${REMOTE_PULL_LIMIT}`,
           creds.projectUrl
         );
+        if (lastId > 0) {
+          pullUrl.searchParams.set("id", `gt.${lastId}`);
+        }
         const pullRes = await supabaseFetch(pullUrl.toString(), {
           headers: {
             apikey: creds.anonKey,
@@ -276,13 +281,18 @@ export class OffersSyncService {
 
         const rangeHeader = pullRes.headers.get("content-range");
         const parsedTotal = rangeHeader ? Number(rangeHeader.split("/").pop()) : NaN;
-        if (Number.isFinite(parsedTotal)) expectedRemoteTotal = parsedTotal;
+        if (Number.isFinite(parsedTotal)) {
+          if (initialRemoteTotal === null) initialRemoteTotal = parsedTotal;
+          latestRemoteTotal = parsedTotal;
+        }
 
         const page = (await pullRes.json()) as RemoteOfferRow[];
         if (!Array.isArray(page) || page.length === 0) break;
         remoteList.push(...page);
+        const tailId = Number(page[page.length - 1]?.id);
+        if (!Number.isFinite(tailId) || tailId <= lastId) break;
+        lastId = tailId;
         if (page.length < REMOTE_PULL_LIMIT) break;
-        if (expectedRemoteTotal !== null && remoteList.length >= expectedRemoteTotal) break;
       }
 
       if (Array.isArray(remoteList)) {
@@ -364,8 +374,13 @@ export class OffersSyncService {
           }
         }
 
-        // Se abbiamo ricevuto l'elenco completo, rimuovi localmente i record synced eliminati da altri PC
-        if (expectedRemoteTotal !== null && expectedRemoteTotal === remoteList.length && remoteIds.size === remoteList.length) {
+        // Se abbiamo ricevuto l'elenco completo senza variazioni di totale durante il pull, rimuovi localmente i record synced eliminati da altri PC
+        const totalStable =
+          initialRemoteTotal !== null &&
+          latestRemoteTotal !== null &&
+          initialRemoteTotal === latestRemoteTotal &&
+          initialRemoteTotal === remoteList.length;
+        if (totalStable && remoteIds.size === remoteList.length) {
           const localSynced = await db.select<{ id: string; supabase_id: number | null }[]>(
             `SELECT id, supabase_id FROM offers WHERE supabase_id IS NOT NULL AND sync_status = 'synced' AND project_url = $1`,
             [activeProjectUrl]

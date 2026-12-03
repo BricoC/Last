@@ -291,8 +291,9 @@ export const CustomerPriceListPage: React.FC<CustomerPriceListPageProps> = ({ wi
   }, [visibleCount, filteredItems.length]);
 
   // Salvataggio effettivo
-  const saveAllPendingChanges = useCallback(async () => {
-    if (dirtyRows.size === 0 || isSaving) return;
+  const saveAllPendingChanges = useCallback(async (): Promise<boolean> => {
+    if (isSaving) return false;
+    if (dirtyRows.size === 0) return true;
     setIsSaving(true);
     setError(null);
     try {
@@ -331,13 +332,18 @@ export const CustomerPriceListPage: React.FC<CustomerPriceListPageProps> = ({ wi
       void priceListSyncService.pushClientBatchToSupabase(rowsToSave.map((r) => ({ ...r }))).catch((e) => {
         console.warn("[CustomerPriceListPage] Push Supabase asincrono non riuscito:", e);
       });
+      return true;
     } catch (err: any) {
       console.error("[CustomerPriceListPage] Errore salvataggio:", err);
       setError(`Errore salvataggio: ${err?.message || err}`);
+      return false;
     } finally {
       setIsSaving(false);
     }
   }, [dirtyRows, isSaving, originalRowsSnapshot, currentUser]);
+
+  const saveAllPendingChangesRef = useRef(saveAllPendingChanges);
+  saveAllPendingChangesRef.current = saveAllPendingChanges;
 
   // Gestione timer auto-save silenzioso
   const scheduleSilentAutoSaveIfNeeded = useCallback(() => {
@@ -350,9 +356,9 @@ export const CustomerPriceListPage: React.FC<CustomerPriceListPageProps> = ({ wi
 
     autoSaveTimerRef.current = setTimeout(() => {
       autoSaveTimerRef.current = null;
-      void saveAllPendingChanges();
+      void saveAllPendingChangesRef.current();
     }, intervalMs);
-  }, [saveAllPendingChanges]);
+  }, []);
 
   // Annulla ultima modifica (inclusa la creazione di nuove righe)
   const handleUndo = useCallback(() => {
@@ -426,8 +432,7 @@ export const CustomerPriceListPage: React.FC<CustomerPriceListPageProps> = ({ wi
       return true;
     }
     if (choice === "save") {
-      await saveAllPendingChanges();
-      return true;
+      return await saveAllPendingChanges();
     }
     return false;
   }, [dirtyRows, saveAllPendingChanges]);

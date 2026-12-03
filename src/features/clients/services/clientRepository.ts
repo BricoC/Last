@@ -472,17 +472,39 @@ export class ClientRepository {
         params: [target.business_name, target.id, now, dup.business_name, dup.id, mergeProjectUrl],
       });
 
-      // Riassegna eventuali preventivi nel cestino, listini clienti e offerte referenziati per nome
+      // Riassegna eventuali preventivi nel cestino (incluso data_json), listini clienti e offerte referenziati per nome
+      const db = await getDatabase();
+      const trashedQuotes = await db.select<Array<{ id: string; data_json: string | null }>>(
+        `SELECT id, data_json FROM quotes_trash
+         WHERE LOWER(TRIM(client_name)) = LOWER(TRIM($1))
+           AND (($2 IS NULL AND project_url IS NULL) OR project_url = $2)`,
+        [dup.business_name, mergeProjectUrl],
+      );
+      for (const tq of trashedQuotes) {
+        let updatedDataJson = tq.data_json;
+        if (tq.data_json) {
+          try {
+            const parsed = JSON.parse(tq.data_json) as Record<string, unknown>;
+            if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+              parsed.client_name = target.business_name;
+              if (parsed.client_id === dup.id || parsed.client_id == null) {
+                parsed.client_id = target.id;
+              }
+              updatedDataJson = JSON.stringify(parsed);
+            }
+          } catch {
+            // Mantieni data_json originale se non JSON valido
+          }
+        }
+        writes.push({
+          sql: `UPDATE quotes_trash SET client_name = $1, data_json = $2 WHERE id = $3`,
+          params: [target.business_name, updatedDataJson, tq.id],
+        });
+      }
       writes.push({
-        sql: `UPDATE quotes_trash SET client_name = $1
-         WHERE LOWER(TRIM(client_name)) = LOWER(TRIM($2))
-           AND (($3 IS NULL AND project_url IS NULL) OR project_url = $3)`,
-        params: [target.business_name, dup.business_name, mergeProjectUrl],
-      });
-      writes.push({
-        sql: `UPDATE listini_clienti SET cliente = $1, updated_at = $2, sync_revision = COALESCE(sync_revision, 0) + 1
+        sql: `UPDATE listini_clienti SET cliente = $1, updated_at = $2, sync_revision = $4
          WHERE LOWER(TRIM(cliente)) = LOWER(TRIM($3))`,
-        params: [target.business_name, now, dup.business_name],
+        params: [target.business_name, now, dup.business_name, crypto.randomUUID()],
       });
       writes.push({
         sql: `UPDATE listini_clienti_cestino SET cliente = $1

@@ -83,13 +83,18 @@ export async function generateDdtMonthlyExcelReport(
   ]);
   headerRanking.font = { bold: true, size: 10 };
 
+  const safeExcelText = (val?: string | null): string => {
+    const s = val ?? "";
+    return /^[=+\-@\t\r]/.test(s) ? `'${s}` : s;
+  };
+
   // Dati Clienti
   for (const c of metrics.clientRanking) {
     const row = wsRecap.addRow([
       c.pos,
-      c.client,
+      safeExcelText(c.client),
       c.ddtCount,
-      c.ddtNumbersList,
+      safeExcelText(c.ddtNumbersList),
       c.totalTaxable,
       c.totalVat,
       c.totalDocument,
@@ -156,25 +161,25 @@ export async function generateDdtMonthlyExcelReport(
   for (const art of articleRows) {
     const row = wsArticles.addRow([
       art.year,
-      art.monthName,
-      art.dateStr,
+      safeExcelText(art.monthName),
+      safeExcelText(art.dateStr),
       art.docNumber,
-      art.client,
-      art.destination,
-      art.reason,
-      art.payment,
-      art.orderReference,
-      art.operator,
+      safeExcelText(art.client),
+      safeExcelText(art.destination),
+      safeExcelText(art.reason),
+      safeExcelText(art.payment),
+      safeExcelText(art.orderReference),
+      safeExcelText(art.operator),
       art.rowIndex,
-      art.description,
-      art.unit,
-      art.quantity,
+      safeExcelText(art.description),
+      safeExcelText(art.unit),
+      typeof art.quantity === "string" ? safeExcelText(art.quantity) : art.quantity,
       art.unitPrice,
-      art.discountPct,
+      typeof art.discountPct === "string" ? safeExcelText(art.discountPct) : art.discountPct,
       art.netPrice,
       art.rowTotal,
       art.vatRate,
-      art.internalNotes,
+      safeExcelText(art.internalNotes),
     ]);
     row.font = { size: 10 };
     row.getCell(15).numFmt = "€ #,##0.00000";
@@ -227,20 +232,20 @@ export async function generateDdtMonthlyExcelReport(
   for (const d of ddtRows) {
     const row = wsDdt.addRow([
       d.year,
-      d.monthName,
-      d.dateStr,
+      safeExcelText(d.monthName),
+      safeExcelText(d.dateStr),
       d.docNumber,
-      d.client,
-      d.destination,
-      d.operator,
+      safeExcelText(d.client),
+      safeExcelText(d.destination),
+      safeExcelText(d.operator),
       d.taxable,
       d.vat,
       d.totalDocument,
-      d.reason,
-      d.payment,
-      d.orderReference,
-      d.carrier,
-      d.notes,
+      safeExcelText(d.reason),
+      safeExcelText(d.payment),
+      safeExcelText(d.orderReference),
+      safeExcelText(d.carrier),
+      safeExcelText(d.notes),
     ]);
     row.font = { size: 10 };
     row.getCell(8).numFmt = "€ #,##0.00000";

@@ -4,6 +4,10 @@ export interface MultiTermSqlSearchOptions {
   stripPunctuation?: boolean;
 }
 
+function escapeSqlLike(value: string): string {
+  return value.replace(/[\\%_]/g, "\\$&");
+}
+
 /** Builds an AND-of-ORs SQL predicate: every search word must match at least one field. */
 export function buildMultiTermSqlSearch(
   query: string,
@@ -18,15 +22,15 @@ export function buildMultiTermSqlSearch(
     const fieldClauses = fields.map((field) => {
       const normalizedField = normalizeSqlField(field);
       if (options.stripPunctuation && cleanTerm) {
-        params.push(`%${term}%`);
+        params.push(`%${escapeSqlLike(term)}%`);
         const p1 = options.numberedParameters === false ? "?" : `$${parameterIndex++}`;
-        params.push(`%${cleanTerm}%`);
+        params.push(`%${escapeSqlLike(cleanTerm)}%`);
         const p2 = options.numberedParameters === false ? "?" : `$${parameterIndex++}`;
-        return `(${normalizedField} LIKE ${p1} OR REPLACE(REPLACE(REPLACE(${normalizedField}, '.', ''), '-', ''), '''' , '') LIKE ${p2})`;
+        return `(${normalizedField} LIKE ${p1} ESCAPE '\\' OR REPLACE(REPLACE(REPLACE(REPLACE(${normalizedField}, '.', ''), '-', ''), '_', ''), '''' , '') LIKE ${p2} ESCAPE '\\')`;
       }
-      params.push(`%${term}%`);
+      params.push(`%${escapeSqlLike(term)}%`);
       const placeholder = options.numberedParameters === false ? "?" : `$${parameterIndex++}`;
-      return `${normalizedField} LIKE ${placeholder}`;
+      return `${normalizedField} LIKE ${placeholder} ESCAPE '\\'`;
     });
     return `(${fieldClauses.join(" OR ")})`;
   });

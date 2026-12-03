@@ -117,8 +117,7 @@ export function mapHeaderForLocal(header: CloudHeader): LocalImportHeader {
     docDate: header.data || `${header.anno}-01-01`,
     status: (() => {
       const s = (header.stato || "").trim().toLowerCase();
-      if (s === "confermato") return "confermato";
-      if (s === "annullato") return "annullato";
+      if (s === "confermato" || s === "annullato" || s === "emesso") return s;
       return "bozza";
     })(),
     clientName: header.cliente?.trim() || "Cliente", clientAddress: header.indirizzo || null, clientCity: header.citta || null,
@@ -156,7 +155,9 @@ export function mapLineForLocal(line: CloudLine, cloudHeaderId: string | null, f
     description: line.descrizione || "", rowKind: isNote ? "note" : "item",
     unit: isNote ? "" : line.um || "NR", quantity: isNote ? "" : quantity || "1",
     unitPriceSubunits: isNote ? 0 : subunits(line.prezzo),
-    discountPct: isNote ? "" : String(Math.round(validAmount(line.sconto_pct) * 1e8) / 1e6),
+    discountPct: isNote || validAmount(line.sconto_pct) === 0
+      ? ""
+      : String(Math.round(validAmount(line.sconto_pct) * 1e8) / 1e6),
     netAmountSubunits,
     vatRate: Math.round(vatRate), vatAmountSubunits: isNote ? 0 : Math.round(netAmountSubunits * vatRate / 100),
     purchasePriceSubunits: isNote ? 0 : subunits(line.prezzo_acquisto),
@@ -203,10 +204,10 @@ export async function importAllReadableSupabaseDdts(projectUrl: string, anonKey:
   if (projectUrlForImport && cursor !== "0") {
     const db = await (await import("@/shared/data-layer/database")).getDatabase();
     await db.execute(
-      `INSERT INTO ddt_pull_state (project_url, revision, initialized, updated_at)
-       VALUES ($1, $2, 1, $3)
-       ON CONFLICT(project_url) DO UPDATE SET revision = excluded.revision, initialized = 1, updated_at = excluded.updated_at`,
-      [projectUrlForImport, cursor, new Date().toISOString()]
+      `INSERT INTO ddt_pull_state (project_url, revision, initialized)
+       VALUES ($1, $2, 1)
+       ON CONFLICT(project_url) DO UPDATE SET revision = excluded.revision, initialized = 1`,
+      [projectUrlForImport, cursor]
     );
   }
   return result;

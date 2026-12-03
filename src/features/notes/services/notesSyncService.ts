@@ -276,21 +276,26 @@ export class NotesSyncService {
       const remoteList = Array.from(remoteById.values());
 
       if (pullOk) {
-        const activeProjectDeletions = pendingDeletions.filter((entry) =>
-          matchesActiveSupabaseProject(entry.project_url, activeProjectUrl)
-        );
+        const activeProjectDeletions = pendingDeletions.filter((entry) => {
+          const opUrl = entry.project_url?.trim().replace(/\/+$/, "").toLowerCase() || null;
+          return !opUrl || opUrl === activeProjectUrl;
+        });
         {
           for (const rem of remoteList) {
-            if (activeProjectDeletions.some((entry) => entry.id === rem.local_id || entry.supabase_id === rem.id)) continue;
+            if (activeProjectDeletions.some((entry) => entry.id === rem.local_id || (entry.project_url && entry.supabase_id === rem.id))) continue;
             const trashed = await db.select<{ id: string }[]>(
-              "SELECT id FROM note_deletions WHERE (id = $1 OR supabase_id = $2) AND (project_url = $3 OR project_url IS NULL) " +
-              "UNION ALL SELECT id FROM notes_trash WHERE (id = $1 OR supabase_id = $2) AND (project_url = $3 OR project_url IS NULL) LIMIT 1",
+              "SELECT id FROM note_deletions WHERE ((id = $1 AND (project_url = $3 OR project_url IS NULL)) OR (supabase_id = $2 AND project_url = $3)) " +
+              "UNION ALL SELECT id FROM notes_trash WHERE ((id = $1 AND (project_url = $3 OR project_url IS NULL)) OR (supabase_id = $2 AND project_url = $3)) LIMIT 1",
               [rem.local_id ?? null, rem.id, activeProjectUrl]
             );
             if (trashed.length) continue;
 
             const existing = await db.select<{ id: string; sync_status: string; updated_at: string }[]>(
-              `SELECT id, sync_status, updated_at FROM notes WHERE (supabase_id = $1 OR (id = $2 AND $2 IS NOT NULL)) AND project_url = $3 LIMIT 1`,
+              `SELECT id, sync_status, updated_at FROM notes
+               WHERE (supabase_id = $1 OR (id = $2 AND $2 IS NOT NULL))
+                 AND (project_url = $3 OR project_url IS NULL)
+               ORDER BY CASE WHEN project_url = $3 THEN 0 ELSE 1 END
+               LIMIT 1`,
               [rem.id, rem.local_id || null, activeProjectUrl]
             );
 
@@ -304,8 +309,8 @@ export class NotesSyncService {
                 `INSERT INTO notes (
                   id, supabase_id, title, content_html, content_text, is_pinned, is_archived, color, created_by, updated_by, created_at, updated_at, sync_status, project_url
                 ) SELECT $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, 'synced', $13
-                  WHERE NOT EXISTS (SELECT 1 FROM note_deletions WHERE (id = $1 OR supabase_id = $2) AND (project_url = $13 OR project_url IS NULL))
-                    AND NOT EXISTS (SELECT 1 FROM notes_trash WHERE (id = $1 OR supabase_id = $2) AND (project_url = $13 OR project_url IS NULL))
+                  WHERE NOT EXISTS (SELECT 1 FROM note_deletions WHERE ((id = $1 AND (project_url = $13 OR project_url IS NULL)) OR (supabase_id = $2 AND project_url = $13)))
+                    AND NOT EXISTS (SELECT 1 FROM notes_trash WHERE ((id = $1 AND (project_url = $13 OR project_url IS NULL)) OR (supabase_id = $2 AND project_url = $13)))
                   ON CONFLICT(id) DO NOTHING`,
                 [
                   newId,
@@ -336,7 +341,8 @@ export class NotesSyncService {
                   color = $7,
                   created_by = $8,
                   updated_by = $9,
-                  updated_at = $10
+                  updated_at = $10,
+                  project_url = COALESCE(project_url, $12)
                 WHERE id = $11 AND sync_status = 'synced' AND (updated_at IS NULL OR updated_at <= $10)`,
                 [
                   rem.id,
@@ -350,6 +356,7 @@ export class NotesSyncService {
                   rem.updated_by || "Operatore",
                   rem.updated_at || nowIso,
                   existing[0].id,
+                  activeProjectUrl,
                 ]
               );
             }
@@ -357,7 +364,7 @@ export class NotesSyncService {
 
           // Riconcilia le note synced eliminate da un altro PC
           const localSynced = await db.select<Array<{ id: string; supabase_id: number | null }>>(
-            `SELECT id, supabase_id FROM notes WHERE supabase_id IS NOT NULL AND sync_status = 'synced' AND project_url = $1`,
+            `SELECT id, supabase_id FROM notes WHERE supabase_id IS NOT NULL AND sync_status = 'synced' AND (project_url = $1 OR project_url IS NULL)`,
             [activeProjectUrl]
           );
           for (const loc of Array.isArray(localSynced) ? localSynced : []) {

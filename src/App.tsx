@@ -171,6 +171,8 @@ export function App() {
           retryPendingCompanySettings()),
         import("@/features/settings/emailSettingsRepository").then(({ retryPendingEmailSettings }) =>
           retryPendingEmailSettings()),
+        import("@/features/dashboard/services/ribaService").then(({ retryPendingRibaPayments }) =>
+          retryPendingRibaPayments()),
       ];
       for (const task of tasks) void task.catch((error) => console.warn("[App] Operazione cloud in sospeso:", error));
     };

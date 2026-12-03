@@ -262,8 +262,9 @@ pub fn open_folder_in_explorer(folder_path: String) -> Result<(), String> {
             return Err("Il percorso indicato non è una directory valida.".to_string());
         }
 
+        let display_path = crate::strip_windows_verbatim_prefix(&canonical);
         let mut cmd = Command::new("explorer");
-        cmd.arg(&canonical);
+        cmd.arg(display_path);
         cmd.spawn()
             .map_err(|e| format!("Impossibile aprire Esplora Risorse: {}", e))?;
         Ok(())
@@ -364,6 +365,7 @@ pub async fn copy_database_file(
     source.close().await.map_err(|error| error.to_string())?;
     stage.store_order_queue(&order_queue).await?;
     stage.strip_rebuildable_caches().await?;
+    stage.strip_app_users().await?;
     stage.validate(false).await?;
     stage.install(target)
 }
@@ -395,6 +397,7 @@ pub async fn restore_database_file(
     if clear_offline_queues.unwrap_or(false) {
         stage.clear_offline_queues().await?;
     }
+    stage.preserve_local_app_users(&db_path).await?;
 
     // Stop local writers until the old database is consolidated and the swap completes.
     let state = app.state::<DbInstances>();

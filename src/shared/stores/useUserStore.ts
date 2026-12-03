@@ -89,8 +89,8 @@ export const useUserStore = create<UserState>((set, get) => ({
       }
 
       // Se invece non c'è ancora un utente autenticato (blocco all'avvio / refresh F5)
-      // e l'utente attivo richiede password:
-      if (active && active.require_password && active.password_hash) {
+      // e l'utente attivo richiede password (fail-closed anche se password_hash è vuoto):
+      if (active && active.require_password) {
         set({
           users: list,
           currentUser: null,
@@ -126,8 +126,8 @@ export const useUserStore = create<UserState>((set, get) => ({
     const target = users.find((u) => u.id === userId);
     if (!target) return false;
 
-    // Se l'utente richiede password ed è presente un hash
-    if (target.require_password && target.password_hash) {
+    // Se l'utente richiede password (fail-closed anche se hash mancante)
+    if (target.require_password) {
       set({ pendingPasswordSwitch: target });
       return false;
     }
@@ -143,7 +143,7 @@ export const useUserStore = create<UserState>((set, get) => ({
     if (!currentUser) {
       // Se non c'è un utente attivo autenticato (blocco all'avvio o F5),
       // cerca la prima postazione libera che non richiede password (es. Banco)
-      const unprotected = users.find((u) => !u.require_password || !u.password_hash);
+      const unprotected = users.find((u) => !u.require_password);
       if (unprotected) {
         set({ pendingPasswordSwitch: null });
         switchUser(unprotected.id);
@@ -208,7 +208,7 @@ export const useUserStore = create<UserState>((set, get) => ({
     const target = users.find((u) => u.id === userId);
     if (!target) return;
     // Non consentire mai switch diretto su un utente protetto da password senza verifica
-    if (target.require_password && target.password_hash && currentUser?.id !== target.id) {
+    if (target.require_password && currentUser?.id !== target.id) {
       set({ pendingPasswordSwitch: target });
       return;
     }

@@ -155,6 +155,7 @@ export class OrderSupabaseService {
    * Se offline o errore di rete, legge dalla cache SQLite locale.
    */
   async fetchOrders(viewMode: OrderViewMode = "attivi", requireCloud = false): Promise<OrderItem[]> {
+    await this.hydrateOfflineQueue().catch(() => []);
     const supabase = await this.getClient();
     if (supabase && navigator.onLine) {
       const generation = this.mutationGeneration;
@@ -215,6 +216,7 @@ export class OrderSupabaseService {
    * Carica fornitori direttamente da Supabase Cloud
    */
   async fetchSuppliers(requireCloud = false): Promise<Supplier[]> {
+    await this.hydrateOfflineQueue().catch(() => []);
     const supabase = await this.getClient();
     if (supabase && navigator.onLine) {
       const generation = this.mutationGeneration;
@@ -284,6 +286,7 @@ export class OrderSupabaseService {
     order: OrderItem,
     isDraft: boolean = false
   ): Promise<{ success: boolean; data?: OrderItem; error?: string }> {
+    await this.hydrateOfflineQueue();
     const nowIso = new Date().toISOString();
     const autoDate = order.order_date?.trim() ? order.order_date : TODAY();
     const resolvedId = this.resolvedDrafts.get(order.id);
@@ -372,7 +375,7 @@ export class OrderSupabaseService {
       sync_status: "pending",
     };
 
-    this.enqueueOffline({
+    await this.enqueueOffline({
       id: "q_" + Date.now() + "_" + Math.random().toString(36).substring(2, 6),
       targetId: localId,
       action: inserting ? "insert" : "update",
@@ -416,6 +419,7 @@ export class OrderSupabaseService {
     payload?: Record<string, boolean> | string,
   ): Promise<boolean> {
     const db = await getDatabase();
+    await this.hydrateOfflineQueue();
     const timestamp = new Date().toISOString();
     const targets = new Set(items.map((item) => this.orderTarget(
       typeof item === "string" ? item : String(item.supabase_id || item.id)
@@ -441,7 +445,7 @@ export class OrderSupabaseService {
         );
       }
       if (hasRemoteOrInsert) {
-        this.enqueueOffline({
+        await this.enqueueOffline({
           id: crypto.randomUUID(),
           targetId,
           action,
@@ -529,6 +533,7 @@ export class OrderSupabaseService {
     supplier: Partial<Supplier> & { id: string },
     _currentUser: string = "Operatore"
   ): Promise<Supplier> {
+    await this.hydrateOfflineQueue();
     const nowIso = new Date().toISOString();
     const cleanId = this.resolvedSuppliers.get(supplier.id) ?? this.supplierRemoteId(supplier.supabase_id)
       ?? this.supplierRemoteId(supplier.id);
@@ -574,7 +579,7 @@ export class OrderSupabaseService {
     }
     if (toSave.sync_status === "pending") {
       const activeProjectUrl = await resolveActiveSupabaseProjectUrl();
-      this.enqueueOffline({
+      await this.enqueueOffline({
         id: crypto.randomUUID(),
         targetId,
         action: "upsert_supplier",
@@ -601,6 +606,7 @@ export class OrderSupabaseService {
 
   async deleteSupplier(id: string): Promise<boolean> {
     const db = await getDatabase();
+    await this.hydrateOfflineQueue();
     const [local] = await db.select<Array<{ supabase_id: string | null }>>(
       "SELECT supabase_id FROM suppliers WHERE id = $1 OR supabase_id = $1 LIMIT 1", [id],
     );
@@ -609,7 +615,7 @@ export class OrderSupabaseService {
     const targetId = remoteId ?? id;
     if (remoteId || this.hasQueuedSupplier(targetId)) {
       const activeProjectUrl = await resolveActiveSupabaseProjectUrl();
-      this.enqueueOffline({
+      await this.enqueueOffline({
         id: crypto.randomUUID(),
         targetId,
         action: "delete_supplier",
@@ -628,29 +634,40 @@ export class OrderSupabaseService {
   // ==========================================
 
   private queueCache: OfflineQueueItem[] | null = null;
+  private hydratePromise: Promise<OfflineQueueItem[]> | null = null;
   private queueWriteChain: Promise<void> = Promise.resolve();
   private ackedItemIds = new Set<string>();
 
+  public invalidateOfflineQueueCache(): void {
+    this.queueCache = null;
+    this.hydratePromise = null;
+  }
+
   public async hydrateOfflineQueue(): Promise<OfflineQueueItem[]> {
-    await this.queueWriteChain;
-    if (this.queueCache === null) {
-      const db = await getDatabase();
-      const items = await readOrderQueueFromSqlite(db);
-      this.queueCache = items
-        .filter((entry) => !this.ackedItemIds.has(entry.id))
-        .map((entry) => ({ ...entry }));
-    } else {
-      const legacy = readLegacyLocalStorageOrderQueue();
-      if (legacy.length > 0) {
-        const ids = new Set(this.queueCache.map((entry) => entry.id));
-        const added = legacy.filter((entry) => !ids.has(entry.id) && !this.ackedItemIds.has(entry.id));
-        if (added.length > 0) {
-          this.saveOfflineQueue([...this.queueCache, ...added]);
-          await this.queueWriteChain;
+    if (this.hydratePromise) return this.hydratePromise;
+    this.hydratePromise = (async () => {
+      await this.queueWriteChain;
+      if (this.queueCache === null) {
+        const db = await getDatabase();
+        const items = await readOrderQueueFromSqlite(db);
+        this.queueCache = items
+          .filter((entry) => !this.ackedItemIds.has(entry.id))
+          .map((entry) => ({ ...entry }));
+      } else {
+        const legacy = readLegacyLocalStorageOrderQueue();
+        if (legacy.length > 0) {
+          const ids = new Set(this.queueCache.map((entry) => entry.id));
+          const added = legacy.filter((entry) => !ids.has(entry.id) && !this.ackedItemIds.has(entry.id));
+          if (added.length > 0) {
+            await this.saveOfflineQueue([...this.queueCache, ...added]);
+          }
         }
       }
-    }
-    return this.getOfflineQueue();
+      return this.getOfflineQueue();
+    })().finally(() => {
+      this.hydratePromise = null;
+    });
+    return this.hydratePromise;
   }
 
   public getOfflineQueue(): OfflineQueueItem[] {
@@ -667,20 +684,21 @@ export class OrderSupabaseService {
     return [...this.queueCache, ...legacy.filter((entry) => !ids.has(entry.id))].map((entry) => ({ ...entry }));
   }
 
-  private saveOfflineQueue(queue: OfflineQueueItem[]): void {
+  private saveOfflineQueue(queue: OfflineQueueItem[]): Promise<void> {
     const snapshot = queue.map((entry) => ({ ...entry }));
     this.queueCache = snapshot;
-    this.queueWriteChain = this.queueWriteChain
-      .then(async () => {
-        const db = await getDatabase();
-        await writeOrderQueueToSqlite(db, snapshot);
-      })
-      .catch((err) => {
-        console.warn("[OrderSupabaseService] Errore persistenza coda ordini su SQLite:", err);
-      });
+    const writePromise = this.queueWriteChain.then(async () => {
+      const db = await getDatabase();
+      await writeOrderQueueToSqlite(db, snapshot);
+    });
+    this.queueWriteChain = writePromise.catch((err) => {
+      console.warn("[OrderSupabaseService] Errore persistenza coda ordini su SQLite:", err);
+    });
+    return writePromise;
   }
 
-  private enqueueOffline(item: OfflineQueueItem): void {
+  private async enqueueOffline(item: OfflineQueueItem): Promise<void> {
+    await this.hydrateOfflineQueue();
     this.mutationGeneration++;
     const resolvedProjectUrl = normalizeSupabaseProjectUrl(item.projectUrl ?? getLastKnownSupabaseProjectUrl());
     const stampedItem: OfflineQueueItem = {
@@ -701,10 +719,10 @@ export class OrderSupabaseService {
     } else {
       queue.push(stampedItem);
     }
-    this.saveOfflineQueue(queue);
+    await this.saveOfflineQueue(queue);
   }
 
-  private acknowledgeOfflineItem(item: OfflineQueueItem, remoteId?: string): void {
+  private async acknowledgeOfflineItem(item: OfflineQueueItem, remoteId?: string): Promise<void> {
     this.mutationGeneration++;
     this.ackedItemIds.add(item.id);
     const queue = this.getOfflineQueue().filter((entry) => entry.id !== item.id);
@@ -722,7 +740,7 @@ export class OrderSupabaseService {
         if (entry.action === "insert") entry.action = "update";
       }
     }
-    this.saveOfflineQueue(queue);
+    await this.saveOfflineQueue(queue);
   }
 
   private lastQueueFailure: string | null = null;
@@ -802,7 +820,7 @@ export class OrderSupabaseService {
           if ((item.action === "insert" || legacyReorder) && item.payload) {
             if (!item.remoteId) {
               item.remoteId = await deterministicUuid(`last:order:${item.targetId}`);
-              this.saveOfflineQueue(this.getOfflineQueue().map((entry) => entry.id === item.id ? item : entry));
+              await this.saveOfflineQueue(this.getOfflineQueue().map((entry) => entry.id === item.id ? item : entry));
             }
             const { data, error } = await supabase.from("ordini")
               .upsert([{ ...item.payload, id: item.remoteId }], { onConflict: "id" }).select();
@@ -819,7 +837,7 @@ export class OrderSupabaseService {
                 { sql: "UPDATE orders SET id = $1, supabase_id = $2 WHERE id IN ($3,$4)",
                   params: [localId, remoteId, item.targetId, `ord_${item.targetId}`] },
               ]);
-              this.acknowledgeOfflineItem(item, remoteId);
+              await this.acknowledgeOfflineItem(item, remoteId);
               processedCount++;
               continue;
             }
@@ -835,7 +853,7 @@ export class OrderSupabaseService {
               created_at: remote.created_at || now, updated_at: remote.ultima_modifica || now,
               sync_status: "synced",
             }, item.targetId);
-            this.acknowledgeOfflineItem(item, remoteId);
+            await this.acknowledgeOfflineItem(item, remoteId);
             processedCount++;
             continue;
           }
@@ -848,7 +866,7 @@ export class OrderSupabaseService {
                 WHERE id IN ($4,$5) OR supabase_id = $4`,
               [remoteId, hasLaterOperation() ? 0 : 1, item.timestamp, item.targetId, `sup_${item.targetId}`],
             );
-            this.acknowledgeOfflineItem(item, remoteId);
+            await this.acknowledgeOfflineItem(item, remoteId);
             processedCount++;
             continue;
           }
@@ -880,7 +898,7 @@ export class OrderSupabaseService {
               );
             }
           }
-          this.acknowledgeOfflineItem(item);
+          await this.acknowledgeOfflineItem(item);
           processedCount++;
         } catch (error) {
           failedTargets.add(item.targetId);
@@ -1013,6 +1031,7 @@ export class OrderSupabaseService {
    * e rimuove dalla cache ordini eliminati definitivamente su Supabase.
    */
   public async reconcileFullOrdersCache(): Promise<void> {
+    await this.hydrateOfflineQueue().catch(() => []);
     const supabase = await this.getClient();
     if (!supabase || !navigator.onLine) return;
 
@@ -1318,6 +1337,7 @@ export class OrderSupabaseService {
 
   private async deleteFromSqlite(ids: string[], isCurrent: () => boolean): Promise<void> {
     try {
+      await this.hydrateOfflineQueue().catch(() => []);
       const db = await getDatabase();
       for (const id of ids) {
         if (!isCurrent() || this.hasQueuedOrder(id)) return;

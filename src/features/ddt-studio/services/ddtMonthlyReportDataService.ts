@@ -55,7 +55,7 @@ export async function getDdtMonthlyCounts(year: number): Promise<MonthSummaryCou
   const rows = await db.select<{ month_num: string; count: number }[]>(
     `SELECT SUBSTR(doc_date, 6, 2) AS month_num, COUNT(*) AS count
      FROM ddt_documents
-     WHERE deleted_at IS NULL AND doc_number IS NOT NULL AND status <> 'bozza' AND year = ?
+     WHERE deleted_at IS NULL AND doc_number IS NOT NULL AND COALESCE(status, '') NOT IN ('bozza', 'annullato') AND year = ?
      GROUP BY month_num
      ORDER BY month_num ASC`,
     [year]
@@ -137,7 +137,7 @@ export async function getDdtMonthlyReportData(
             total_taxable_subunits, total_vat_subunits, total_document_subunits,
             transport_reason, payment_method, order_reference, carrier, internal_notes
      FROM ddt_documents
-     WHERE deleted_at IS NULL AND doc_number IS NOT NULL AND status <> 'bozza'
+     WHERE deleted_at IS NULL AND doc_number IS NOT NULL AND COALESCE(status, '') NOT IN ('bozza', 'annullato')
        AND year = ? AND doc_date >= ? AND doc_date <= ?
      ORDER BY doc_number ASC`,
     [year, `${year}-${monthStr}-01`, `${year}-${monthStr}-31`]
@@ -175,7 +175,7 @@ export async function getDdtMonthlyReportData(
             d.transport_reason, d.payment_method, d.order_reference, d.operator, d.internal_notes
      FROM ddt_items i
      JOIN ddt_documents d ON d.id = i.ddt_id
-     WHERE d.deleted_at IS NULL AND d.doc_number IS NOT NULL AND d.status <> 'bozza'
+     WHERE d.deleted_at IS NULL AND d.doc_number IS NOT NULL AND COALESCE(d.status, '') NOT IN ('bozza', 'annullato')
        AND d.year = ? AND d.doc_date >= ? AND d.doc_date <= ?
        AND i.deleted_at IS NULL
      ORDER BY d.doc_number ASC, i.row_index ASC`,

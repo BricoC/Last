@@ -23,12 +23,15 @@ import {
   type CloudMonitorSnapshot,
 } from "./cloudMonitorService";
 import { computeTokenExpiryInfo, formatBytes } from "./cloudMonitorUtils";
+import { useUserStore } from "@/shared/stores/useUserStore";
 
 const FREE_PLAN_DB_LIMIT_BYTES = 500 * 1024 * 1024;
 const FREE_PLAN_STORAGE_LIMIT_BYTES = 1024 * 1024 * 1024;
 const FREE_PLAN_EGRESS_LIMIT_BYTES = 5 * 1024 * 1024 * 1024;
 
 export const CloudMonitorPanel: React.FC = () => {
+  const currentUser = useUserStore((s) => s.currentUser);
+  const isAdmin = Boolean(currentUser?.is_admin);
   const [snapshot, setSnapshot] = useState<CloudMonitorSnapshot | null>(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -76,6 +79,13 @@ export const CloudMonitorPanel: React.FC = () => {
 
   const handleSaveToken = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!isAdmin) {
+      setTokenFeedback({
+        type: "err",
+        text: "Solo gli amministratori possono configurare il token PAT Supabase.",
+      });
+      return;
+    }
     setSavingToken(true);
     setTokenFeedback(null);
     try {

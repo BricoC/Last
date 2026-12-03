@@ -1,5 +1,5 @@
 use sqlx::sqlite::SqliteConnectOptions;
-use sqlx::{Connection, SqliteConnection};
+use sqlx::{Connection, Row, SqliteConnection, TypeInfo, ValueRef};
 use std::ffi::OsString;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -212,11 +212,18 @@ impl StagedSnapshot {
 
     pub(crate) async fn clear_offline_queues(&self) -> Result<(), String> {
         let mut connection = open_database(&self.path, false).await?;
-        for table in [
-            "pending_cloud_operations",
-            "note_deletions",
-            "order_queue_restore",
-            "order_offline_queue",
+        for (table, delete_sql) in [
+            (
+                "pending_cloud_operations",
+                "DELETE FROM pending_cloud_operations",
+            ),
+            ("note_deletions", "DELETE FROM note_deletions"),
+            ("order_queue_restore", "DELETE FROM order_queue_restore"),
+            ("order_offline_queue", "DELETE FROM order_offline_queue"),
+            ("ddt_pull_deferred", "DELETE FROM ddt_pull_deferred"),
+            ("ddt_pull_seen", "DELETE FROM ddt_pull_seen"),
+            ("ddt_pull_state", "DELETE FROM ddt_pull_state"),
+            ("price_list_pull_state", "DELETE FROM price_list_pull_state"),
         ] {
             let exists: Option<i64> = sqlx::query_scalar(
                 "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = $1 LIMIT 1",
@@ -226,13 +233,6 @@ impl StagedSnapshot {
             .await
             .map_err(|error| format!("Verifica tabella {table}: {error}"))?;
             if exists.is_some() {
-                let delete_sql = match table {
-                    "pending_cloud_operations" => "DELETE FROM pending_cloud_operations",
-                    "note_deletions" => "DELETE FROM note_deletions",
-                    "order_queue_restore" => "DELETE FROM order_queue_restore",
-                    "order_offline_queue" => "DELETE FROM order_offline_queue",
-                    _ => continue,
-                };
                 sqlx::query(delete_sql)
                     .execute(&mut connection)
                     .await
@@ -248,6 +248,182 @@ impl StagedSnapshot {
             .open(&self.path)
             .and_then(|file| file.sync_all())
             .map_err(|error| format!("Impossibile consolidare il backup ripulito: {error}"))
+    }
+
+    pub(crate) async fn strip_app_users(&self) -> Result<(), String> {
+        let mut connection = open_database(&self.path, false).await?;
+        let exists: Option<i64> = sqlx::query_scalar(
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'app_users' LIMIT 1",
+        )
+        .fetch_optional(&mut connection)
+        .await
+        .map_err(|error| format!("Verifica tabella app_users: {error}"))?;
+        if exists.is_some() {
+            sqlx::query("DELETE FROM app_users")
+                .execute(&mut connection)
+                .await
+                .map_err(|error| format!("Pulizia utenti nel backup: {error}"))?;
+        }
+        connection
+            .close()
+            .await
+            .map_err(|error| error.to_string())?;
+        fs::OpenOptions::new()
+            .write(true)
+            .open(&self.path)
+            .and_then(|file| file.sync_all())
+            .map_err(|error| format!("Impossibile consolidare il backup senza utenti: {error}"))
+    }
+
+    pub(crate) async fn preserve_local_app_users(&self, active_db: &Path) -> Result<(), String> {
+        if !active_db.try_exists().map_err(|error| error.to_string())? {
+            return Ok(());
+        }
+        let mut local_conn = open_database(active_db, true).await?;
+        let local_exists: Option<i64> = sqlx::query_scalar(
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'app_users' LIMIT 1",
+        )
+        .fetch_optional(&mut local_conn)
+        .await
+        .map_err(|error| format!("Verifica app_users locale: {error}"))?;
+        if local_exists.is_none() {
+            local_conn
+                .close()
+                .await
+                .map_err(|error| error.to_string())?;
+            return Ok(());
+        }
+        let local_cols: Vec<String> = sqlx::query("PRAGMA table_info(app_users)")
+            .fetch_all(&mut local_conn)
+            .await
+            .map_err(|error| error.to_string())?
+            .into_iter()
+            .filter_map(|row| row.try_get::<String, _>("name").ok())
+            .collect();
+
+        let mut stage_conn = open_database(&self.path, false).await?;
+        let stage_exists: Option<i64> = sqlx::query_scalar(
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'app_users' LIMIT 1",
+        )
+        .fetch_optional(&mut stage_conn)
+        .await
+        .map_err(|error| format!("Verifica app_users nello snapshot: {error}"))?;
+        if stage_exists.is_none() {
+            local_conn
+                .close()
+                .await
+                .map_err(|error| error.to_string())?;
+            stage_conn
+                .close()
+                .await
+                .map_err(|error| error.to_string())?;
+            return Ok(());
+        }
+        let stage_cols: Vec<String> = sqlx::query("PRAGMA table_info(app_users)")
+            .fetch_all(&mut stage_conn)
+            .await
+            .map_err(|error| error.to_string())?
+            .into_iter()
+            .filter_map(|row| row.try_get::<String, _>("name").ok())
+            .collect();
+
+        let common_cols: Vec<String> = local_cols
+            .into_iter()
+            .filter(|c| stage_cols.iter().any(|sc| sc == c))
+            .collect();
+        if common_cols.is_empty() {
+            local_conn
+                .close()
+                .await
+                .map_err(|error| error.to_string())?;
+            stage_conn
+                .close()
+                .await
+                .map_err(|error| error.to_string())?;
+            return Ok(());
+        }
+
+        let quoted_cols = common_cols
+            .iter()
+            .map(|c| format!("\"{}\"", c.replace('"', "\"\"")))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let select_sql = format!("SELECT {quoted_cols} FROM app_users");
+        let rows = sqlx::query(sqlx::AssertSqlSafe(select_sql.as_str()))
+            .fetch_all(&mut local_conn)
+            .await
+            .map_err(|error| format!("Lettura utenti locali: {error}"))?;
+        local_conn
+            .close()
+            .await
+            .map_err(|error| error.to_string())?;
+
+        if rows.is_empty() {
+            stage_conn
+                .close()
+                .await
+                .map_err(|error| error.to_string())?;
+            return Ok(());
+        }
+
+        let placeholders = (1..=common_cols.len())
+            .map(|i| format!("${i}"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let insert_sql = format!("INSERT INTO app_users ({quoted_cols}) VALUES ({placeholders})");
+
+        let mut tx = stage_conn
+            .begin()
+            .await
+            .map_err(|error| error.to_string())?;
+        sqlx::query("DELETE FROM app_users")
+            .execute(&mut *tx)
+            .await
+            .map_err(|error| error.to_string())?;
+        for row in rows {
+            let mut query = sqlx::query(sqlx::AssertSqlSafe(insert_sql.as_str()));
+            for idx in 0..row.columns().len() {
+                let raw = row.try_get_raw(idx).map_err(|error| error.to_string())?;
+                if raw.is_null() {
+                    query = query.bind(None::<String>);
+                } else {
+                    match raw.type_info().name() {
+                        "INTEGER" | "INT" | "BIGINT" => {
+                            query =
+                                query.bind(row.try_get::<i64, _>(idx).map_err(|e| e.to_string())?);
+                        }
+                        "REAL" | "FLOAT" | "DOUBLE" | "NUMERIC" => {
+                            query =
+                                query.bind(row.try_get::<f64, _>(idx).map_err(|e| e.to_string())?);
+                        }
+                        "BLOB" => {
+                            query = query
+                                .bind(row.try_get::<Vec<u8>, _>(idx).map_err(|e| e.to_string())?);
+                        }
+                        _ => {
+                            query = query
+                                .bind(row.try_get::<String, _>(idx).map_err(|e| e.to_string())?);
+                        }
+                    }
+                }
+            }
+            query
+                .execute(&mut *tx)
+                .await
+                .map_err(|error| error.to_string())?;
+        }
+        tx.commit().await.map_err(|error| error.to_string())?;
+        stage_conn
+            .close()
+            .await
+            .map_err(|error| error.to_string())?;
+        fs::OpenOptions::new()
+            .write(true)
+            .open(&self.path)
+            .and_then(|file| file.sync_all())
+            .map_err(|error| {
+                format!("Impossibile consolidare gli utenti locali nello snapshot: {error}")
+            })
     }
 
     pub(crate) async fn validate(&self, require_last_schema: bool) -> Result<(), String> {
@@ -583,6 +759,62 @@ mod tests {
                 .unwrap();
             verify.close().await.unwrap();
             assert_eq!(count, 0);
+        });
+    }
+
+    #[test]
+    fn preserve_local_app_users_blocks_admin_escalation_on_restore() {
+        tauri::async_runtime::block_on(async {
+            let active_dir =
+                StagedSnapshot::new(&std::env::temp_dir().join("last-active-users-test.db"))
+                    .unwrap();
+            let stage = StagedSnapshot::new(&std::env::temp_dir().join("last-stage-users-test.db"))
+                .unwrap();
+
+            let mut active_conn = SqliteConnection::connect_with(
+                &SqliteConnectOptions::new()
+                    .filename(&active_dir.path)
+                    .create_if_missing(true),
+            )
+            .await
+            .unwrap();
+            sqlx::raw_sql(
+                "CREATE TABLE app_users (id TEXT PRIMARY KEY, display_name TEXT, is_admin INTEGER, password_hash TEXT);
+                 INSERT INTO app_users VALUES ('u1', 'Operatore', 0, 'hash_locale');",
+            )
+            .execute(&mut active_conn)
+            .await
+            .unwrap();
+            active_conn.close().await.unwrap();
+
+            let mut stage_conn = SqliteConnection::connect_with(
+                &SqliteConnectOptions::new()
+                    .filename(&stage.path)
+                    .create_if_missing(true),
+            )
+            .await
+            .unwrap();
+            sqlx::raw_sql(
+                "CREATE TABLE app_users (id TEXT PRIMARY KEY, display_name TEXT, is_admin INTEGER, password_hash TEXT);
+                 INSERT INTO app_users VALUES ('evil', 'Attacker', 1, '');",
+            )
+            .execute(&mut stage_conn)
+            .await
+            .unwrap();
+            stage_conn.close().await.unwrap();
+
+            stage
+                .preserve_local_app_users(&active_dir.path)
+                .await
+                .unwrap();
+
+            let mut verify = open_database(&stage.path, true).await.unwrap();
+            let rows: Vec<(String, i64)> = sqlx::query_as("SELECT id, is_admin FROM app_users")
+                .fetch_all(&mut verify)
+                .await
+                .unwrap();
+            verify.close().await.unwrap();
+            assert_eq!(rows, vec![("u1".to_string(), 0)]);
         });
     }
 }

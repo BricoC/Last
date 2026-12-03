@@ -65,7 +65,11 @@ export const useAppUpdaterStore = create<AppUpdaterState>((set, get) => ({
     if (currentStatus === "checking" || currentStatus === "downloading") {
       return;
     }
+    if (currentStatus === "ready" && silent) {
+      return;
+    }
 
+    const hadReadyUpdate = currentStatus === "ready" && get().pendingUpdate !== null;
     set({ status: "checking", errorMessage: null });
 
     try {
@@ -73,6 +77,11 @@ export const useAppUpdaterStore = create<AppUpdaterState>((set, get) => ({
       const update = await check();
 
       if (update && update.available) {
+        if (hadReadyUpdate && prevUpdate && update.version === get().newVersion) {
+          void update.close().catch(() => {});
+          set({ status: "ready", errorMessage: null });
+          return;
+        }
         if (prevUpdate && prevUpdate !== update) {
           void prevUpdate.close().catch(() => {});
         }
@@ -95,7 +104,9 @@ export const useAppUpdaterStore = create<AppUpdaterState>((set, get) => ({
     } catch (err: any) {
       const msg = err instanceof Error ? err.message : String(err);
       console.warn("[AppUpdater] Controllo aggiornamenti:", msg);
-      if (silent) {
+      if (hadReadyUpdate) {
+        set({ status: "ready", errorMessage: silent ? null : msg });
+      } else if (silent) {
         // In modalità automatica silenziosa non disturbare l'utente se non c'è connessione o mancano release
         set({ status: "idle", errorMessage: null });
       } else {
@@ -158,12 +169,9 @@ export const useAppUpdaterStore = create<AppUpdaterState>((set, get) => ({
         await relaunch();
       }
     } catch (err) {
-      console.error("[AppUpdater] Errore applicazione aggiornamento:", err);
-      try {
-        await relaunch();
-      } catch (e) {
-        console.error("[AppUpdater] Fallback relaunch fallito:", e);
-      }
+      const msg = err instanceof Error ? err.message : String(err);
+      console.error("[AppUpdater] Errore applicazione aggiornamento:", msg);
+      set({ status: "error", errorMessage: msg });
     }
   },
 

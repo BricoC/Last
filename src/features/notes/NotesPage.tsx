@@ -204,6 +204,17 @@ export const NotesPage: React.FC<NotesPageProps> = ({ windowId }) => {
   // Sincronizzazione contenuto quando cambia la nota attiva
   const activeNote = notes.find((n) => n.id === activeNoteId) || null;
 
+const NOTES_DOMPURIFY_CONFIG = {
+  ALLOWED_TAGS: [
+    "b", "i", "u", "s", "strong", "em", "br", "p", "div", "span",
+    "ul", "ol", "li", "h1", "h2", "h3", "blockquote", "pre", "code", "font",
+  ],
+  ALLOWED_ATTR: ["color", "size", "face"],
+  FORBID_TAGS: ["style", "form", "input", "button", "textarea", "select", "iframe", "object", "embed", "svg"],
+  FORBID_ATTR: ["style", "onerror", "onload", "onclick"],
+  ALLOW_DATA_ATTR: false,
+};
+
   useEffect(() => {
     if (activeNoteId && activeNoteId === justCreated.current) {
       justCreated.current = null;
@@ -213,7 +224,7 @@ export const NotesPage: React.FC<NotesPageProps> = ({ windowId }) => {
       setTitle(activeNote.title || "");
       if (editorRef.current) {
         isInternalChangeRef.current = true;
-        editorRef.current.innerHTML = DOMPurify.sanitize(activeNote.content_html || "");
+        editorRef.current.innerHTML = DOMPurify.sanitize(activeNote.content_html || "", NOTES_DOMPURIFY_CONFIG);
         isInternalChangeRef.current = false;
       }
       setSaveStatus("saved");
@@ -234,7 +245,7 @@ export const NotesPage: React.FC<NotesPageProps> = ({ windowId }) => {
       try {
         while (pending.current) {
           const draft = pending.current;
-          const cleanHtml = DOMPurify.sanitize(draft.html);
+          const cleanHtml = DOMPurify.sanitize(draft.html, NOTES_DOMPURIFY_CONFIG);
           const div = document.createElement("div");
           div.innerHTML = cleanHtml;
           const text = (div.innerText || div.textContent || "").trim();
@@ -939,7 +950,11 @@ export const NotesPage: React.FC<NotesPageProps> = ({ windowId }) => {
                 {/* Stampa */}
                 <button
                   type="button"
-                  onClick={() => window.print()}
+                  onClick={() => {
+                    void flushPendingDraft().finally(() => {
+                      window.print();
+                    });
+                  }}
                   className="p-1.5 rounded bg-slate-900 text-slate-400 border border-slate-700 hover:text-white"
                   title="Stampa foglio (o salva in PDF)"
                 >
@@ -991,6 +1006,18 @@ export const NotesPage: React.FC<NotesPageProps> = ({ windowId }) => {
                   contentEditable={true}
                   suppressContentEditableWarning={true}
                   onInput={handleEditorInput}
+                  onPaste={(e) => {
+                    const html = e.clipboardData?.getData("text/html");
+                    const text = e.clipboardData?.getData("text/plain") ?? "";
+                    e.preventDefault();
+                    if (html) {
+                      const clean = DOMPurify.sanitize(html, NOTES_DOMPURIFY_CONFIG);
+                      document.execCommand("insertHTML", false, clean);
+                    } else if (text) {
+                      document.execCommand("insertText", false, text);
+                    }
+                    handleEditorInput();
+                  }}
                   className="flex-1 text-slate-100 text-sm leading-relaxed focus:outline-none min-h-[500px] select-text font-sans empty:before:content-[attr(data-placeholder)] empty:before:text-slate-500"
                   data-placeholder="Inizia a scrivere qui la tua nota... Puoi andare a capo, formattare in grassetto, cambiare colore, evidenziare e creare elenchi come in Word."
                   style={{

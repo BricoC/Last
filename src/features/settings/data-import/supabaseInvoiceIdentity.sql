@@ -11,6 +11,7 @@ RETURNS text LANGUAGE sql IMMUTABLE SET search_path = '' AS $$
                upper(regexp_replace(coalesce(p_cf,''), '[[:space:]]', '', 'g')) AS cf) tax
 $$;
 REVOKE ALL ON FUNCTION public.last_invoice_issuer_key(text, text, text) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.last_invoice_issuer_key(text, text, text) TO authenticated;
 
 ALTER TABLE public.fatture_elettroniche_testate ADD COLUMN IF NOT EXISTS issuer_key text
   GENERATED ALWAYS AS (public.last_invoice_issuer_key(partita_iva,codice_fiscale,fornitore)) STORED;

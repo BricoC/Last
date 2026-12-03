@@ -1,6 +1,7 @@
 import type Database from "@tauri-apps/plugin-sql";
 import type { OfflineQueueItem } from "@/features/orders/services/orderSupabaseService";
 import { getDatabase } from "./database";
+import { applyLocalDatabaseBatch, type SqliteWrite } from "./localDatabaseBatch";
 
 export const ORDER_QUEUE_KEY = "last_order_offline_queue";
 
@@ -33,7 +34,7 @@ function clearLegacyLocalStorageOrderQueue(): void {
 
 export async function writeOrderQueueToSqlite(db: Database, queue: OfflineQueueItem[]): Promise<void> {
   try {
-    await db.execute("DELETE FROM order_offline_queue");
+    await db.select<{ id: string }[]>("SELECT id FROM order_offline_queue LIMIT 1");
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
     if (!msg.includes("no such table")) throw err;
@@ -42,13 +43,20 @@ export async function writeOrderQueueToSqlite(db: Database, queue: OfflineQueueI
       id TEXT UNIQUE NOT NULL,
       item_json TEXT NOT NULL
     )`);
-    await db.execute("DELETE FROM order_offline_queue");
   }
-  for (const item of queue) {
-    await db.execute(
-      "INSERT INTO order_offline_queue (id, item_json) VALUES ($1, $2)",
-      [item.id, JSON.stringify(item)]
-    );
+  const writes: SqliteWrite[] = [
+    { sql: "DELETE FROM order_offline_queue", params: [] },
+    ...queue.map((item) => ({
+      sql: "INSERT INTO order_offline_queue (id, item_json) VALUES ($1, $2)",
+      params: [item.id, JSON.stringify(item)],
+    })),
+  ];
+  if (typeof window !== "undefined" && "__TAURI_INTERNALS__" in window) {
+    await applyLocalDatabaseBatch(writes);
+  } else {
+    for (const w of writes) {
+      await db.execute(w.sql, w.params);
+    }
   }
   clearLegacyLocalStorageOrderQueue();
 }

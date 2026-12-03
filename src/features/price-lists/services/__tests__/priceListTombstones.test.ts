@@ -169,4 +169,115 @@ describe("priceListSyncService tombstones (3a)", () => {
     expect(ids).toEqual(["gen_2"]);
     expect(calledUrls.some((u) => u.includes("select=id&order=id.asc"))).toBe(true);
   });
+
+  it("preserves a row that was deleted and then restored between syncs (AUD-04)", async () => {
+    mockSupabaseFetch.mockImplementation(async (url: RequestInfo | URL) => {
+      const s = String(url);
+      if (s.includes("/rest/v1/listino_generale?") && s.includes("last_sync_revision=gt.10")) {
+        return new Response(JSON.stringify([{
+          id: 1, last_sync_revision: 13, descrizione: "Ripristinato 1",
+          created_at: "2026-12-03T08:00:00Z", updated_at: "2026-12-03T08:30:00Z",
+        }]), { status: 200 });
+      }
+      if (s.includes("/rest/v1/listino_generale?") || s.includes("/rest/v1/listini_vari?")) {
+        return new Response(JSON.stringify([]), { status: 200 });
+      }
+      if (s.includes("/rest/v1/listini_eliminazioni") && s.includes("table_name=eq.listino_generale")) {
+        return new Response(JSON.stringify([{ revision: 12, row_id: 1 }]), {
+          status: 200,
+          headers: { "content-range": "0-0/1" },
+        });
+      }
+      if (s.includes("/rest/v1/listini_eliminazioni") && s.includes("table_name=eq.listini_vari")) {
+        return new Response(JSON.stringify([]), {
+          status: 200,
+          headers: { "content-range": "*/0" },
+        });
+      }
+      throw new Error(`Unexpected fetch ${s}`);
+    });
+
+    const { priceListSyncService } = await import("../priceListSyncService");
+    const res = await priceListSyncService.syncIncrementalGeneralFromSupabase();
+    expect(res.error).toBeUndefined();
+
+    const row = dbState.sqlite!.prepare(
+      "SELECT id, descrizione, remote_sync_revision FROM listino_generale WHERE id = 'gen_1'"
+    ).get() as { id: string; descrizione: string; remote_sync_revision: string } | undefined;
+    expect(row).toEqual({ id: "gen_1", descrizione: "Ripristinato 1", remote_sync_revision: "13" });
+  });
+
+  it("does not advance pull cursor when listini_eliminazioni returns transient 503 (AUD-04)", async () => {
+    mockSupabaseFetch.mockImplementation(async (url: RequestInfo | URL) => {
+      const s = String(url);
+      if (s.includes("/rest/v1/listino_generale?") && s.includes("last_sync_revision=gt.10")) {
+        return new Response(JSON.stringify([{
+          id: 3, last_sync_revision: 11, descrizione: "Nuovo 3",
+          created_at: "2026-12-03T08:00:00Z", updated_at: "2026-12-03T08:00:00Z",
+        }]), { status: 200 });
+      }
+      if (s.includes("/rest/v1/listino_generale?") || s.includes("/rest/v1/listini_vari?")) {
+        return new Response(JSON.stringify([]), { status: 200 });
+      }
+      if (s.includes("/rest/v1/listini_eliminazioni")) {
+        return new Response("Service Unavailable", { status: 503 });
+      }
+      throw new Error(`Unexpected fetch ${s}`);
+    });
+
+    const { priceListSyncService } = await import("../priceListSyncService");
+    const res = await priceListSyncService.syncIncrementalGeneralFromSupabase();
+    expect(res.error).toContain("503");
+
+    const rev = dbState.sqlite!.prepare(
+      "SELECT revision FROM price_list_pull_state WHERE table_name = 'listino_generale'"
+    ).get() as { revision: string };
+    expect(rev.revision).toBe("10");
+  });
+
+  it("remaps canonical ID and clears sync_revision on republish after PATCH [] (AUD-05)", async () => {
+    dbState.sqlite!.exec(`
+      CREATE TABLE IF NOT EXISTS listini_prezzi_log (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        row_id TEXT
+      );
+      UPDATE listino_generale SET sync_revision = 'rev_local_1' WHERE id = 'gen_1';
+    `);
+
+    mockSupabaseFetch.mockImplementation(async (url: RequestInfo | URL, init?: RequestInit) => {
+      const s = String(url);
+      if (s.includes("/rest/v1/listino_generale?id=eq.1") && init?.method === "PATCH") {
+        return new Response(JSON.stringify([]), { status: 200 });
+      }
+      if (s.includes("/rest/v1/listino_generale?on_conflict=last_write_key") && init?.method === "POST") {
+        return new Response(JSON.stringify([{
+          id: 99,
+          last_sync_revision: 25,
+          updated_at: "2026-12-03T09:00:00Z",
+        }]), { status: 201 });
+      }
+      throw new Error(`Unexpected fetch ${init?.method ?? "GET"} ${s}`);
+    });
+
+    const { priceListSyncService } = await import("../priceListSyncService");
+    const pushRes = await priceListSyncService.pushGeneralBatchToSupabase([{
+      id: "gen_1",
+      source_table: "listino_generale",
+      descrizione: "Modificato offline dopo delete remoto",
+      sync_revision: "rev_local_1",
+      created_at: "2026-12-01T00:00:00Z",
+      updated_at: "2026-12-03T08:50:00Z",
+    } as any]);
+    expect(pushRes.success).toBe(true);
+
+    const rows = dbState.sqlite!.prepare(
+      "SELECT id, sync_revision, remote_sync_revision FROM listino_generale ORDER BY id"
+    ).all() as Array<{ id: string; sync_revision: string | null; remote_sync_revision: string | null }>;
+    expect(rows.find((r) => r.id === "gen_1")).toBeUndefined();
+    expect(rows.find((r) => r.id === "gen_99")).toEqual({
+      id: "gen_99",
+      sync_revision: null,
+      remote_sync_revision: "25",
+    });
+  });
 });

@@ -830,6 +830,8 @@ export async function restoreModularBackup(
       selectedTables.add("pending_cloud_operations");
     }
     const writes: SqliteWrite[] = [];
+    let invoiceIdMap: Map<number, number> | null = null;
+    let matchedLocalInvoiceIds = new Set<number>();
     for (const table of selectedTables) {
       const hasTableInPkg = Object.prototype.hasOwnProperty.call(pkg.tables, table);
       if (!hasTableInPkg && !(table === "pending_cloud_operations" && mode === "replace")) continue;
@@ -943,20 +945,92 @@ export async function restoreModularBackup(
         return `name:${String(r.supplier_name ?? "").trim().toUpperCase()}`;
       };
 
+      const isAutoincrementLogMerge =
+        mode === "merge" &&
+        (table === "ddt_logs" || table === "listini_prezzi_log" || table === "order_audit_logs");
+
+      let nextInvoiceId = 0;
+      const localInvoiceByNaturalKey = new Map<string, number>();
+      if (mode === "merge" && table === "supplier_invoices") {
+        invoiceIdMap = new Map<number, number>();
+        matchedLocalInvoiceIds = new Set<number>();
+        const hasIssuerKeyCol = columns.includes("issuer_key");
+        const existingInvoices = await db.select<Record<string, unknown>[]>(
+          hasIssuerKeyCol
+            ? "SELECT id, issuer_key, supplier_name, vat_number, fiscal_code, doc_number, doc_date FROM supplier_invoices"
+            : "SELECT id, supplier_name, vat_number, fiscal_code, doc_number, doc_date FROM supplier_invoices"
+        );
+        for (const ex of existingInvoices) {
+          const exId = Number(ex.id);
+          if (Number.isFinite(exId) && exId > nextInvoiceId) nextInvoiceId = exId;
+          const ik = String(ex.issuer_key ?? "").trim() || computeLegacyInvoiceIssuerKey(ex);
+          const key = `${ik}|${String(ex.doc_number ?? "")}|${String(ex.doc_date ?? "")}`;
+          localInvoiceByNaturalKey.set(key, exId);
+        }
+      }
+
+      let nextInvoiceItemId = 0;
+      if (mode === "merge" && table === "supplier_invoice_items" && invoiceIdMap) {
+        const [maxRow] = await db.select<{ maxId: number | null }[]>(
+          "SELECT MAX(id) AS maxId FROM supplier_invoice_items"
+        );
+        nextInvoiceItemId = Number(maxRow?.maxId ?? 0) || 0;
+        for (const matchedId of matchedLocalInvoiceIds) {
+          writes.push({
+            sql: 'DELETE FROM "supplier_invoice_items" WHERE invoice_id = $1',
+            params: [matchedId],
+          });
+        }
+      }
+
       const groups = new Map<string, { keys: string[]; rows: Record<string, unknown>[] }>();
       for (const rawRow of rows) {
         if (!rawRow || typeof rawRow !== "object" || Array.isArray(rawRow)) {
           throw new Error("Riga backup non valida in " + table);
         }
         // Compatibilità backup modulari pre-V39: backfill automatico di supplier_invoices.issuer_key (NOT NULL)
-        const row =
+        let row: Record<string, unknown> =
           table === "supplier_invoices" &&
           columns.includes("issuer_key") &&
           (!Object.prototype.hasOwnProperty.call(rawRow, "issuer_key") || !String((rawRow as Record<string, unknown>).issuer_key ?? "").trim())
             ? { ...(rawRow as Record<string, unknown>), issuer_key: computeLegacyInvoiceIssuerKey(rawRow as Record<string, unknown>) }
-            : (rawRow as Record<string, unknown>);
-        const keys = columns.filter((column) => Object.prototype.hasOwnProperty.call(row, column));
-        if (keys.length === 0 || primaryKey.some((key) => !keys.includes(key) || row[key] == null)) {
+            : { ...(rawRow as Record<string, unknown>) };
+
+        if (mode === "merge" && table === "supplier_invoices" && invoiceIdMap) {
+          const oldId = Number(row.id);
+          const ik = String(row.issuer_key ?? "").trim() || computeLegacyInvoiceIssuerKey(row);
+          const naturalKey = `${ik}|${String(row.doc_number ?? "")}|${String(row.doc_date ?? "")}`;
+          const matchedId = localInvoiceByNaturalKey.get(naturalKey);
+          let targetId: number;
+          if (matchedId !== undefined) {
+            targetId = matchedId;
+            matchedLocalInvoiceIds.add(matchedId);
+          } else {
+            nextInvoiceId += 1;
+            targetId = nextInvoiceId;
+            localInvoiceByNaturalKey.set(naturalKey, targetId);
+          }
+          if (Number.isFinite(oldId)) invoiceIdMap.set(oldId, targetId);
+          row.id = targetId;
+        } else if (mode === "merge" && table === "supplier_invoice_items" && invoiceIdMap) {
+          const oldInvId = Number(row.invoice_id);
+          const mappedInvId = invoiceIdMap.get(oldInvId);
+          if (mappedInvId !== undefined) {
+            row.invoice_id = mappedInvId;
+          }
+          nextInvoiceItemId += 1;
+          row.id = nextInvoiceItemId;
+        }
+
+        const keys = columns.filter(
+          (column) =>
+            !(isAutoincrementLogMerge && column === "id") &&
+            Object.prototype.hasOwnProperty.call(row, column)
+        );
+        if (
+          keys.length === 0 ||
+          (!isAutoincrementLogMerge && primaryKey.some((key) => !keys.includes(key) || row[key] == null))
+        ) {
           throw new Error("Colonne o chiave primaria mancanti nel backup di " + table);
         }
         const shape = JSON.stringify(keys);
@@ -972,11 +1046,13 @@ export async function restoreModularBackup(
         const updates = keys.filter((key) => !primaryKey.includes(key))
           .map((key) => quote(key) + " = excluded." + quote(key));
         // In modalità merge gestiamo sia conflitti su PK (UPDATE) sia eventuali vincoli UNIQUE non-PK (DO NOTHING)
-        const conflict = mode === "merge" && primaryKey.length
+        const conflict = mode === "merge" && !isAutoincrementLogMerge && primaryKey.length
           ? " ON CONFLICT (" + primaryKey.map(quote).join(", ") + ") DO " +
             (updates.length ? "UPDATE SET " + updates.join(", ") : "NOTHING") +
             " ON CONFLICT DO NOTHING"
-          : "";
+          : mode === "merge"
+            ? " ON CONFLICT DO NOTHING"
+            : "";
         for (let index = 0; index < group.rows.length; index += 50) {
           const chunk = group.rows.slice(index, index + 50);
           const params: unknown[] = [];
@@ -1010,12 +1086,23 @@ export async function restoreModularBackup(
       writes.push({ sql: "DELETE FROM price_list_pull_state", params: [] });
     }
     const importQueue = categoriesToRestore.includes("orders") && pkg.orderQueue !== undefined;
-    if (importQueue) writes.push({
-      sql: "INSERT OR REPLACE INTO order_queue_restore(id,payload,merge_queue) VALUES(1,$1,$2)",
-      params: [JSON.stringify(parseOrderQueue(pkg.orderQueue)), mode === "merge" ? 1 : 0],
-    });
+    if (importQueue) {
+      writes.push({
+        sql: "INSERT OR REPLACE INTO order_queue_restore(id,payload,merge_queue) VALUES(1,$1,$2)",
+        params: [JSON.stringify(parseOrderQueue(pkg.orderQueue)), mode === "merge" ? 1 : 0],
+      });
+    } else if (categoriesToRestore.includes("orders") && mode === "replace") {
+      writes.push(
+        { sql: "DELETE FROM order_offline_queue", params: [] },
+        { sql: "DELETE FROM order_queue_restore", params: [] },
+      );
+    }
     await applyLocalDatabaseBatch(writes, referenceTables);
     if (importQueue) await consumeRestoredOrderQueue(db);
+    if (categoriesToRestore.includes("orders")) {
+      const { orderSupabaseService } = await import("@/features/orders/services/orderSupabaseService");
+      orderSupabaseService.invalidateOfflineQueueCache();
+    }
     return { success: true, restoredCounts };
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);

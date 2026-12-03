@@ -58,10 +58,6 @@ function collectOctetStringChunks(
     } else {
       break;
     }
-
-    if (length !== null) {
-      break;
-    }
   }
   return pos;
 }
@@ -218,9 +214,11 @@ function parseBodyElement(
   let taxableTotal = 0;
   let vatTotal = 0;
 
+  let isCreditNote = false;
+
   if (bodyEl) {
     const docType = getTagText(bodyEl, "TipoDocumento").trim().toUpperCase();
-    const isCreditNote = docType === "TD04" || docType === "TD08";
+    isCreditNote = docType === "TD04" || docType === "TD08";
     const num = getTagText(bodyEl, "Numero");
     if (num) docNumber = num;
     const date = getTagText(bodyEl, "Data");
@@ -355,9 +353,13 @@ function parseBodyElement(
       discountedPrice = Math.round(discountedPrice * 10000) / 10000;
 
       const rawPrezzoTotale = getTagText(lineEl, "PrezzoTotale");
-      const totalPrice = rawPrezzoTotale !== ""
+      const rawTotalPrice = rawPrezzoTotale !== ""
         ? parseNum(rawPrezzoTotale, 0)
         : Math.round(discountedPrice * qty * 100) / 100;
+
+      const finalUnitPrice = isCreditNote && unitPrice > 0 ? -unitPrice : unitPrice;
+      const finalDiscountedPrice = isCreditNote && discountedPrice > 0 ? -discountedPrice : discountedPrice;
+      const totalPrice = isCreditNote && rawTotalPrice > 0 ? -rawTotalPrice : rawTotalPrice;
 
       const rawVatRate = getTagText(lineEl, "AliquotaIVA");
       const vatRate = rawVatRate !== "" ? parseNum(rawVatRate, 0) : 0;
@@ -372,11 +374,11 @@ function parseBodyElement(
         description: desc,
         quantity: qty,
         unit,
-        unit_price: unitPrice,
+        unit_price: finalUnitPrice,
         discount_1: discounts[0],
         discount_2: discounts[1],
         discount_3: discounts[2],
-        discounted_price: discountedPrice,
+        discounted_price: finalDiscountedPrice,
         total_price: totalPrice,
         vat_rate: vatRate,
       });

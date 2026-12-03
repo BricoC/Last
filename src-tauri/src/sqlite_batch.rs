@@ -12,8 +12,69 @@ pub struct SqliteWrite {
     expected_rows: Option<u64>,
 }
 
+fn strip_single_quoted_literals(sql: &str) -> String {
+    let mut out = String::with_capacity(sql.len());
+    let mut chars = sql.chars().peekable();
+    let mut in_quote = false;
+    while let Some(c) = chars.next() {
+        if c == '\'' {
+            if in_quote && chars.peek() == Some(&'\'') {
+                chars.next();
+                continue;
+            }
+            in_quote = !in_quote;
+            out.push(' ');
+        } else if !in_quote {
+            out.push(c);
+        }
+    }
+    out
+}
+
+pub(crate) fn validate_batch_sql(sql: &str) -> Result<(), String> {
+    let trimmed = sql.trim();
+    if trimmed.is_empty() {
+        return Err("Istruzione SQLite vuota non consentita".into());
+    }
+    let unquoted = strip_single_quoted_literals(trimmed);
+    let body = unquoted.trim().trim_end_matches(';').trim();
+    if body.contains(';') {
+        return Err("Istruzioni SQLite multiple non consentite nel batch".into());
+    }
+    let lower = body.to_ascii_lowercase();
+    let normalized = lower.split_whitespace().collect::<Vec<_>>().join(" ");
+    let allowed_prefix = [
+        "insert ",
+        "update ",
+        "delete ",
+        "replace ",
+        "create table ",
+        "create index ",
+        "create unique index ",
+        "drop index ",
+        "alter table ",
+    ]
+    .iter()
+    .any(|prefix| normalized.starts_with(prefix));
+    if !allowed_prefix {
+        return Err("Comando SQLite non consentito nel batch".into());
+    }
+    for forbidden in ["attach", "detach", "vacuum", "pragma", "load_extension"] {
+        if normalized
+            .split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+            .any(|tok| tok == forbidden)
+        {
+            return Err(format!(
+                "Parola chiave SQLite non consentita nel batch: {forbidden}"
+            ));
+        }
+    }
+    Ok(())
+}
+
 impl SqliteWrite {
     pub(crate) async fn execute(self, connection: &mut SqliteConnection) -> Result<(), String> {
+        validate_batch_sql(&self.sql)?;
         // The statement is application-authored; runtime values are bound below.
         let mut query = sqlx::query(AssertSqlSafe(self.sql.as_str()));
         for param in self.params {
@@ -55,9 +116,6 @@ pub async fn apply_local_database_batch(
 ) -> Result<(), String> {
     let mut connection = crate::sqlite_utils::acquire_configured_connection(&db_instances).await?;
     if validate_references_after_write {
-        // Restore may replace a parent while retaining children outside the backup.
-        // Keep those children and check the final references before committing.
-        connection.close_on_drop();
         sqlx::query("PRAGMA foreign_keys = OFF")
             .execute(&mut *connection)
             .await
@@ -65,7 +123,16 @@ pub async fn apply_local_database_batch(
     }
     let references =
         validate_references_after_write.then(|| reference_tables.as_deref().unwrap_or_default());
-    apply_batch(&mut connection, writes, references).await
+    let batch_result = apply_batch(&mut connection, writes, references).await;
+    if validate_references_after_write
+        && sqlx::query("PRAGMA foreign_keys = ON")
+            .execute(&mut *connection)
+            .await
+            .is_err()
+    {
+        connection.close_on_drop();
+    }
+    batch_result
 }
 
 async fn apply_batch(
@@ -200,5 +267,16 @@ mod tests {
                 .unwrap();
             assert_eq!((parents, children), (1, 1));
         });
+    }
+
+    #[test]
+    fn rejects_dangerous_or_multi_statement_batch_sql() {
+        assert!(validate_batch_sql("INSERT INTO data VALUES ('a;VACUUM', 'b')").is_ok());
+        assert!(validate_batch_sql("UPDATE data SET value = 'ok' WHERE id = '1';").is_ok());
+        assert!(validate_batch_sql("ATTACH DATABASE 'evil.db' AS evil").is_err());
+        assert!(validate_batch_sql("VACUUM INTO 'dump.db'").is_err());
+        assert!(validate_batch_sql("PRAGMA foreign_keys = OFF").is_err());
+        assert!(validate_batch_sql("DELETE FROM data; VACUUM").is_err());
+        assert!(validate_batch_sql("SELECT * FROM data").is_err());
     }
 }

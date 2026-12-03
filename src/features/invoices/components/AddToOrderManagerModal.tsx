@@ -94,12 +94,17 @@ export const AddToOrderManagerModal: React.FC<AddToOrderManagerModalProps> = ({
 
     setIsSubmitting(true);
     try {
-      const res = await orderSupabaseService.saveOrder(newOrder, true);
+      const res = (await orderSupabaseService.saveOrder(newOrder, true)) as
+        | { data?: OrderItem | null; error?: string | null }
+        | undefined;
+      if (res?.error) {
+        throw new Error(res.error);
+      }
 
       // Notifica immediata per aggiornare la griglia di Order Manager se aperta
       window.dispatchEvent(
         new CustomEvent("supabase_update_ordini", {
-          detail: { new: res.data || newOrder },
+          detail: { new: res?.data || newOrder },
         })
       );
 

@@ -224,7 +224,7 @@ export class DashboardService {
     const yearRows = await db.select<{ year: number }[]>(
       `SELECT DISTINCT year 
        FROM ddt_documents 
-       WHERE deleted_at IS NULL AND year IS NOT NULL AND status <> 'bozza'
+       WHERE deleted_at IS NULL AND year IS NOT NULL AND COALESCE(status, '') NOT IN ('bozza', 'annullato')
        ORDER BY year DESC`
     );
     const dbYears = yearRows.map((r) => Number(r.year)).filter((y) => !isNaN(y) && y > 0);
@@ -245,7 +245,7 @@ export class DashboardService {
          SUM(total_taxable_subunits) AS turnover_subunits
        FROM ddt_documents
        WHERE deleted_at IS NULL 
-         AND status <> 'bozza'
+         AND COALESCE(status, '') NOT IN ('bozza', 'annullato')
          AND doc_number IS NOT NULL
          AND year IS NOT NULL
        GROUP BY year, month
@@ -268,7 +268,7 @@ export class DashboardService {
        JOIN ddt_documents d ON d.id = i.ddt_id
        WHERE d.deleted_at IS NULL 
          AND i.deleted_at IS NULL
-         AND d.status <> 'bozza'
+         AND COALESCE(d.status, '') NOT IN ('bozza', 'annullato')
          AND d.doc_number IS NOT NULL
          AND LOWER(COALESCE(d.transport_reason, '')) NOT LIKE '%reso%'
        GROUP BY d.year, month`
@@ -327,7 +327,7 @@ export class DashboardService {
          COUNT(id) AS ddt_count
        FROM ddt_documents
        WHERE deleted_at IS NULL 
-         AND status <> 'bozza'
+         AND COALESCE(status, '') NOT IN ('bozza', 'annullato')
          AND doc_number IS NOT NULL
          AND client_name IS NOT NULL 
          AND TRIM(client_name) <> ''
@@ -374,7 +374,7 @@ export class DashboardService {
     }[]>(
       `SELECT id, doc_number, series, doc_date, client_name, destination_name, destination_address, destination_city, total_document_subunits
        FROM ddt_documents
-       WHERE deleted_at IS NULL AND doc_number IS NOT NULL AND status <> 'bozza'
+       WHERE deleted_at IS NULL AND doc_number IS NOT NULL AND COALESCE(status, '') NOT IN ('bozza', 'annullato')
        ORDER BY doc_date DESC, doc_number DESC
        LIMIT 50`
     );
@@ -396,7 +396,7 @@ export class DashboardService {
          FROM ddt_items i
          JOIN (
            SELECT id FROM ddt_documents
-           WHERE deleted_at IS NULL AND doc_number IS NOT NULL AND status <> 'bozza'
+           WHERE deleted_at IS NULL AND doc_number IS NOT NULL AND COALESCE(status, '') NOT IN ('bozza', 'annullato')
            ORDER BY doc_date DESC, doc_number DESC
            LIMIT 50
          ) d ON d.id = i.ddt_id
@@ -508,7 +508,7 @@ export class DashboardService {
          COUNT(id) AS ddt_count
        FROM ddt_documents
        WHERE deleted_at IS NULL 
-         AND status <> 'bozza'
+         AND COALESCE(status, '') NOT IN ('bozza', 'annullato')
          AND doc_number IS NOT NULL
          AND year IS NOT NULL
          AND (
@@ -537,7 +537,7 @@ export class DashboardService {
        JOIN ddt_documents d ON d.id = i.ddt_id
        WHERE d.deleted_at IS NULL 
          AND i.deleted_at IS NULL
-         AND d.status <> 'bozza'
+         AND COALESCE(d.status, '') NOT IN ('bozza', 'annullato')
          AND d.doc_number IS NOT NULL
          AND d.year IS NOT NULL
          AND LOWER(COALESCE(d.transport_reason, '')) NOT LIKE '%reso%'
@@ -564,7 +564,7 @@ export class DashboardService {
          COUNT(id) AS ddt_count
        FROM ddt_documents
        WHERE deleted_at IS NULL 
-         AND status <> 'bozza'
+         AND COALESCE(status, '') NOT IN ('bozza', 'annullato')
          AND doc_number IS NOT NULL
          AND year IS NOT NULL
          AND CAST(strftime('%m', doc_date) AS INTEGER) = $1
@@ -588,7 +588,7 @@ export class DashboardService {
        JOIN ddt_documents d ON d.id = i.ddt_id
        WHERE d.deleted_at IS NULL 
          AND i.deleted_at IS NULL
-         AND d.status <> 'bozza'
+         AND COALESCE(d.status, '') NOT IN ('bozza', 'annullato')
          AND d.doc_number IS NOT NULL
          AND d.year IS NOT NULL
          AND LOWER(COALESCE(d.transport_reason, '')) NOT LIKE '%reso%'
@@ -606,7 +606,7 @@ export class DashboardService {
       `SELECT year, COUNT(id) AS total_ddts
        FROM ddt_documents
        WHERE deleted_at IS NULL 
-         AND status <> 'bozza'
+         AND COALESCE(status, '') NOT IN ('bozza', 'annullato')
          AND doc_number IS NOT NULL
          AND year IS NOT NULL
        GROUP BY year`
@@ -828,7 +828,7 @@ export class DashboardService {
       JOIN ddt_documents d ON d.id = i.ddt_id
       WHERE d.deleted_at IS NULL 
         AND i.deleted_at IS NULL
-        AND d.status <> 'bozza'
+        AND COALESCE(d.status, '') NOT IN ('bozza', 'annullato')
         AND TRIM(i.description) <> ''
     `;
 
@@ -905,7 +905,7 @@ export class DashboardService {
     }[]>(
       `SELECT id, doc_number, series, doc_date, client_name, destination_name, destination_address, destination_city, total_document_subunits
        FROM ddt_documents
-       WHERE deleted_at IS NULL AND doc_number IS NOT NULL AND status <> 'bozza'
+       WHERE deleted_at IS NULL AND doc_number IS NOT NULL AND COALESCE(status, '') NOT IN ('bozza', 'annullato')
          AND year = $1
          AND CAST(strftime('%m', doc_date) AS INTEGER) = $2
        ORDER BY doc_date DESC, doc_number DESC`,
@@ -931,7 +931,7 @@ export class DashboardService {
        JOIN ddt_documents d ON d.id = i.ddt_id
        WHERE i.deleted_at IS NULL
          AND d.deleted_at IS NULL
-         AND d.status <> 'bozza'
+         AND COALESCE(d.status, '') NOT IN ('bozza', 'annullato')
          AND d.doc_number IS NOT NULL
          AND d.year = $1
          AND CAST(strftime('%m', d.doc_date) AS INTEGER) = $2
@@ -991,7 +991,7 @@ export class DashboardService {
 
     // 1. Recupera tutti gli anni disponibili presenti nel database
     const yearRows = await db.select<{ year: number }[]>(
-      `SELECT DISTINCT year FROM ddt_documents WHERE deleted_at IS NULL AND year IS NOT NULL AND status <> 'bozza' ORDER BY year DESC`
+      `SELECT DISTINCT year FROM ddt_documents WHERE deleted_at IS NULL AND year IS NOT NULL AND COALESCE(status, '') NOT IN ('bozza', 'annullato') ORDER BY year DESC`
     );
     const dbYears = yearRows.map((r) => Number(r.year)).filter((y) => !isNaN(y) && y > 0);
     const allYears = Array.from(new Set([todayYear, year, year - 1, 2026, 2025, 2024, 2023, ...dbYears])).sort(
@@ -1015,7 +1015,7 @@ export class DashboardService {
          SUM(CASE WHEN CAST(strftime('%d', doc_date) AS INTEGER) <= $1 THEN total_taxable_subunits ELSE 0 END) AS cutoff_subunits
        FROM ddt_documents
        WHERE deleted_at IS NULL 
-         AND status <> 'bozza'
+         AND COALESCE(status, '') NOT IN ('bozza', 'annullato')
          AND doc_number IS NOT NULL
        GROUP BY year, month
        ORDER BY year DESC, month ASC`,
@@ -1047,7 +1047,7 @@ export class DashboardService {
        JOIN ddt_documents d ON d.id = i.ddt_id
        WHERE d.deleted_at IS NULL 
          AND i.deleted_at IS NULL
-         AND d.status <> 'bozza'
+         AND COALESCE(d.status, '') NOT IN ('bozza', 'annullato')
          AND d.doc_number IS NOT NULL
          AND d.year = $1
          AND LOWER(COALESCE(d.transport_reason, '')) NOT LIKE '%reso%'
@@ -1219,7 +1219,7 @@ export class DashboardService {
 
     // Recupera anni disponibili
     const yearRows = await db.select<{ year: number }[]>(
-      `SELECT DISTINCT year FROM ddt_documents WHERE deleted_at IS NULL AND year IS NOT NULL AND status <> 'bozza' ORDER BY year DESC`
+      `SELECT DISTINCT year FROM ddt_documents WHERE deleted_at IS NULL AND year IS NOT NULL AND COALESCE(status, '') NOT IN ('bozza', 'annullato') ORDER BY year DESC`
     );
     const dbYears = yearRows.map((r) => Number(r.year)).filter((y) => !isNaN(y) && y > 0);
     const availableYears = Array.from(new Set([currentYear, currentYear - 1, currentYear - 2, 2023, ...dbYears])).sort(
@@ -1240,7 +1240,7 @@ export class DashboardService {
          SUM(total_taxable_subunits) AS turnover_subunits
        FROM ddt_documents
        WHERE deleted_at IS NULL 
-         AND status <> 'bozza'
+         AND COALESCE(status, '') NOT IN ('bozza', 'annullato')
          AND doc_number IS NOT NULL
          AND CAST(strftime('%m', doc_date) AS INTEGER) = $1
        GROUP BY year, day
@@ -1345,7 +1345,7 @@ export class DashboardService {
       FROM ddt_documents d
       LEFT JOIN ddt_items i ON i.ddt_id = d.id
       WHERE d.deleted_at IS NULL 
-        AND d.status <> 'bozza' 
+        AND COALESCE(d.status, '') NOT IN ('bozza', 'annullato') 
         AND d.doc_number IS NOT NULL
         AND CAST(strftime('%m', d.doc_date) AS INTEGER) = $1
     `;

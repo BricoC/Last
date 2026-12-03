@@ -35,6 +35,12 @@ CREATE UNIQUE INDEX IF NOT EXISTS last_unique_trash_quote_number ON public.preve
 CREATE OR REPLACE FUNCTION last_private.claim_written_quote_number()
 RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path = '' AS $$
 BEGIN
+  IF TG_OP = 'UPDATE' AND OLD.quote_number IS NOT NULL
+     AND (OLD.anno IS DISTINCT FROM NEW.anno OR OLD.quote_number IS DISTINCT FROM NEW.quote_number) THEN
+    PERFORM pg_advisory_xact_lock(162842178, OLD.anno);
+    DELETE FROM last_private.quote_number_claims
+    WHERE anno = OLD.anno AND quote_number = OLD.quote_number AND quote_id = OLD.id::text;
+  END IF;
   IF NEW.quote_number IS NULL THEN RETURN NEW; END IF;
   PERFORM pg_advisory_xact_lock(162842178, NEW.anno);
   INSERT INTO last_private.quote_number_claims AS claims(anno,quote_number,quote_id)
@@ -47,27 +53,54 @@ BEGIN
   RETURN NEW;
 END $$;
 REVOKE ALL ON FUNCTION last_private.claim_written_quote_number() FROM PUBLIC, anon, authenticated;
+
+CREATE OR REPLACE FUNCTION last_private.release_deleted_quote_number()
+RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path = '' AS $$
+BEGIN
+  IF OLD.quote_number IS NULL THEN RETURN OLD; END IF;
+  PERFORM pg_advisory_xact_lock(162842178, OLD.anno);
+  IF NOT EXISTS (SELECT 1 FROM public.preventivi WHERE id::text = OLD.id::text AND anno = OLD.anno AND quote_number = OLD.quote_number)
+     AND NOT EXISTS (SELECT 1 FROM public.preventivi_cestino WHERE id::text = OLD.id::text AND anno = OLD.anno AND quote_number = OLD.quote_number) THEN
+    DELETE FROM last_private.quote_number_claims
+    WHERE anno = OLD.anno AND quote_number = OLD.quote_number AND quote_id = OLD.id::text;
+  END IF;
+  RETURN OLD;
+END $$;
+REVOKE ALL ON FUNCTION last_private.release_deleted_quote_number() FROM PUBLIC, anon, authenticated;
+
 DROP TRIGGER IF EXISTS last_claim_quote_number ON public.preventivi;
 CREATE TRIGGER last_claim_quote_number BEFORE INSERT OR UPDATE OF anno,quote_number ON public.preventivi
   FOR EACH ROW EXECUTE FUNCTION last_private.claim_written_quote_number();
+DROP TRIGGER IF EXISTS last_release_quote_number ON public.preventivi;
+CREATE TRIGGER last_release_quote_number AFTER DELETE ON public.preventivi
+  FOR EACH ROW EXECUTE FUNCTION last_private.release_deleted_quote_number();
+
 DROP TRIGGER IF EXISTS last_claim_quote_number ON public.preventivi_cestino;
 CREATE TRIGGER last_claim_quote_number BEFORE INSERT OR UPDATE OF anno,quote_number ON public.preventivi_cestino
   FOR EACH ROW EXECUTE FUNCTION last_private.claim_written_quote_number();
+DROP TRIGGER IF EXISTS last_release_quote_number ON public.preventivi_cestino;
+CREATE TRIGGER last_release_quote_number AFTER DELETE ON public.preventivi_cestino
+  FOR EACH ROW EXECUTE FUNCTION last_private.release_deleted_quote_number();
 
 CREATE OR REPLACE FUNCTION public.last_reserve_quote_number(p_year integer, p_quote_id text, p_local_floor integer)
 RETURNS integer LANGUAGE plpgsql SECURITY DEFINER SET search_path = '' AS $$
 DECLARE
   reserved integer;
+  safe_floor integer;
 BEGIN
   PERFORM public.last_require_station_access();
   IF p_quote_id IS NULL OR btrim(p_quote_id) = '' THEN RAISE EXCEPTION 'ID preventivo mancante'; END IF;
+  IF p_local_floor IS NOT NULL AND (p_local_floor < 0 OR p_local_floor >= 2147483647) THEN
+    RAISE EXCEPTION 'Valore p_local_floor fuori intervallo';
+  END IF;
+  safe_floor := COALESCE(p_local_floor, 0);
   PERFORM pg_advisory_xact_lock(162842178, p_year);
   SELECT quote_number INTO reserved FROM last_private.quote_number_claims WHERE anno=p_year AND quote_id=p_quote_id;
   IF FOUND THEN RETURN reserved; END IF;
   SELECT GREATEST(
     COALESCE((SELECT ultimo_numero FROM public.preventivi_sequenza WHERE anno=p_year),0),
     COALESCE((SELECT MAX(quote_number) FROM last_private.quote_number_claims WHERE anno=p_year),0),
-    p_local_floor, 0
+    safe_floor, 0
   ) + 1 INTO reserved;
   INSERT INTO last_private.quote_number_claims(anno,quote_number,quote_id) VALUES(p_year,reserved,p_quote_id);
   INSERT INTO public.preventivi_sequenza AS seq(anno,ultimo_numero) VALUES(p_year,reserved)

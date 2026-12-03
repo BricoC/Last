@@ -183,8 +183,14 @@ export class ClientSyncService {
     const pendingDeleted = await db.select<{ id: string; business_name: string; project_url?: string | null }[]>(
       "SELECT id, business_name, project_url FROM clients WHERE deleted_at IS NOT NULL AND sync_status = 'pending'"
     );
+    const legacyCount = pendingDeleted.filter((row) => row.project_url == null).length;
+    if (legacyCount > 0) {
+      console.warn(
+        `[ClientSyncService] Conservate ${legacyCount} eliminazioni clienti legacy prive di progetto di destinazione verificabile.`
+      );
+    }
     const matching = pendingDeleted.filter((row) =>
-      row.project_url == null || matchesActiveSupabaseProject(row.project_url, creds.projectUrl)
+      matchesActiveSupabaseProject(row.project_url, creds.projectUrl)
     );
     let syncedCount = 0;
     for (const row of matching) {
@@ -623,7 +629,7 @@ export class ClientSyncService {
 
       for (const nameToSearch of searchNames) {
         const checkUrl = new URL("/rest/v1/clienti", creds.projectUrl);
-        const escapedLike = nameToSearch.replace(/[%_\\]/g, (m) => `\\${m}`);
+        const escapedLike = nameToSearch.replace(/[\\%_*]/g, (m) => `\\${m}`);
         checkUrl.searchParams.set("cliente", `ilike.${escapedLike}`);
         const checkRes = await supabaseFetch(checkUrl.toString(), {
           headers: {

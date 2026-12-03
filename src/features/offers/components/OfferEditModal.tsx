@@ -120,14 +120,16 @@ export const OfferEditModal: React.FC<OfferEditModalProps> = ({
       setActiveOfferId(targetId);
       setAttachments([]);
       initialAttachmentKeysRef.current = "";
+      let cancelled = false;
       if (offer) {
         void listOfferAttachments(targetId)
           .then((list) => {
+            if (cancelled) return;
             setAttachments(list);
             initialAttachmentKeysRef.current = JSON.stringify(list.map((a) => a.relativePath).sort());
           })
           .catch((err) => {
-            console.warn("[OfferEditModal] Errore lettura allegati:", err);
+            if (!cancelled) console.warn("[OfferEditModal] Errore lettura allegati:", err);
           });
       }
 
@@ -139,6 +141,9 @@ export const OfferEditModal: React.FC<OfferEditModalProps> = ({
         status: initStatus,
         isUrgent: initUrgent,
       });
+      return () => {
+        cancelled = true;
+      };
     }
   }, [offer, isOpen]);
 

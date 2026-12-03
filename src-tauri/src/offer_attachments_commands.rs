@@ -15,8 +15,8 @@ use std::os::windows::process::CommandExt;
 const CREATE_NO_WINDOW: u32 = 0x08000000;
 
 const ALLOWED_ATTACHMENT_EXTENSIONS: &[&str] = &[
-    "png", "jpg", "jpeg", "gif", "webp", "bmp", "pdf", "txt", "log", "csv", "xlsx", "xls", "xlsm",
-    "docx", "doc", "ods", "odt", "rtf",
+    "png", "jpg", "jpeg", "gif", "webp", "bmp", "pdf", "txt", "log", "csv", "xlsx", "xls", "docx",
+    "doc", "ods", "odt", "rtf",
 ];
 
 const FORBIDDEN_INTERNAL_FILENAMES: &[&str] = &[
@@ -93,6 +93,19 @@ fn ensure_not_symlink(path: &Path, label: &str) -> Result<(), String> {
     }
 }
 
+fn is_unc_path(path: &Path) -> bool {
+    path.components().any(|comp| {
+        matches!(
+            comp,
+            Component::Prefix(prefix)
+                if matches!(
+                    prefix.kind(),
+                    std::path::Prefix::UNC(_, _) | std::path::Prefix::VerbatimUNC(_, _)
+                )
+        )
+    })
+}
+
 fn parse_safe_base_dir_syntax(base_dir: &str) -> Result<PathBuf, String> {
     let trimmed = base_dir.trim();
     if trimmed.is_empty() {
@@ -102,12 +115,51 @@ fn parse_safe_base_dir_syntax(base_dir: &str) -> Result<PathBuf, String> {
     if !base.is_absolute() {
         return Err("La cartella allegati offerte deve essere un percorso assoluto.".to_string());
     }
+    if is_unc_path(&base) {
+        return Err("Percorsi di rete UNC non consentiti per la cartella allegati.".to_string());
+    }
     for comp in base.components() {
         if matches!(comp, Component::ParentDir) {
             return Err("Percorso cartella allegati offerte non valido.".to_string());
         }
     }
     Ok(base)
+}
+
+fn ensure_safe_base_dir_root(canon_base: &Path, forbidden_dirs: &[PathBuf]) -> Result<(), String> {
+    if canon_base.parent().is_none() {
+        return Err("La cartella allegati non può essere la root del disco.".to_string());
+    }
+    for forbidden in forbidden_dirs {
+        if canon_base.starts_with(forbidden) || forbidden.starts_with(canon_base) {
+            return Err("La cartella allegati non può coincidere con le cartelle interne dell'applicazione.".to_string());
+        }
+    }
+    let normalized = crate::strip_windows_verbatim_prefix(canon_base)
+        .to_ascii_lowercase()
+        .replace('\\', "/");
+    let trimmed = normalized.trim_end_matches('/');
+    let system_roots = [
+        "/etc",
+        "/usr",
+        "/bin",
+        "/sbin",
+        "/var",
+        "/system",
+        "/library",
+        "c:/windows",
+        "c:/program files",
+        "c:/program files (x86)",
+        "c:/programdata",
+        "c:/users",
+    ];
+    if system_roots.iter().any(|sys| {
+        trimmed == *sys
+            || (sys.starts_with("c:/windows") && trimmed.starts_with(&format!("{sys}/")))
+    }) {
+        return Err("La cartella allegati non può puntare a una cartella di sistema.".to_string());
+    }
+    Ok(())
 }
 
 fn canonicalize_existing_base_dir(base_dir: &str) -> Result<PathBuf, String> {
@@ -301,16 +353,17 @@ fn app_forbidden_dirs(app: &tauri::AppHandle) -> Vec<PathBuf> {
     dirs
 }
 
-#[tauri::command(rename_all = "camelCase")]
-pub fn save_offer_attachment(
-    base_dir: String,
-    offer_id: String,
-    file_name: String,
+fn save_offer_attachment_inner(
+    base_dir: &str,
+    offer_id: &str,
+    file_name: &str,
     bytes: Vec<u8>,
+    forbidden_dirs: &[PathBuf],
 ) -> Result<OfferAttachmentMeta, String> {
-    let canon_base = ensure_writable_base_dir(&base_dir)?;
-    let safe_id = sanitize_offer_id(&offer_id)?;
-    let safe_name = sanitize_file_name(&file_name);
+    let canon_base = ensure_writable_base_dir(base_dir)?;
+    ensure_safe_base_dir_root(&canon_base, forbidden_dirs)?;
+    let safe_id = sanitize_offer_id(offer_id)?;
+    let safe_name = sanitize_file_name(file_name);
     crate::validate_allowed_extension(Path::new(&safe_name), ALLOWED_ATTACHMENT_EXTENSIONS)?;
 
     let canon_offer = ensure_offer_subdir(&canon_base, &safe_id, true)?;
@@ -327,6 +380,23 @@ pub fn save_offer_attachment(
     build_meta(&safe_id, &final_name, &target_path)
 }
 
+#[tauri::command(rename_all = "camelCase")]
+pub fn save_offer_attachment(
+    app: tauri::AppHandle,
+    base_dir: String,
+    offer_id: String,
+    file_name: String,
+    bytes: Vec<u8>,
+) -> Result<OfferAttachmentMeta, String> {
+    save_offer_attachment_inner(
+        &base_dir,
+        &offer_id,
+        &file_name,
+        bytes,
+        &app_forbidden_dirs(&app),
+    )
+}
+
 fn copy_offer_attachment_inner(
     base_dir: &str,
     offer_id: &str,
@@ -334,12 +404,16 @@ fn copy_offer_attachment_inner(
     forbidden_dirs: &[PathBuf],
 ) -> Result<OfferAttachmentMeta, String> {
     let canon_base = ensure_writable_base_dir(base_dir)?;
+    ensure_safe_base_dir_root(&canon_base, forbidden_dirs)?;
     let trimmed_src = source_path.trim();
     if trimmed_src.is_empty() {
         return Err("Percorso sorgente mancante.".to_string());
     }
     let src = PathBuf::from(trimmed_src);
-    if !src.is_absolute() || src.components().any(|c| matches!(c, Component::ParentDir)) {
+    if !src.is_absolute()
+        || is_unc_path(&src)
+        || src.components().any(|c| matches!(c, Component::ParentDir))
+    {
         return Err("Percorso sorgente non valido.".to_string());
     }
     ensure_not_symlink(&src, "il file sorgente")?;
@@ -436,6 +510,7 @@ fn read_offer_dir_items(
 
 #[tauri::command(rename_all = "camelCase")]
 pub fn list_offer_attachments(
+    app: tauri::AppHandle,
     base_dir: String,
     offer_id: String,
 ) -> Result<Vec<OfferAttachmentMeta>, String> {
@@ -448,6 +523,7 @@ pub fn list_offer_attachments(
         return Ok(Vec::new());
     }
     let canon_base = canonicalize_existing_base_dir(trimmed)?;
+    ensure_safe_base_dir_root(&canon_base, &app_forbidden_dirs(&app))?;
     let safe_id = sanitize_offer_id(&offer_id)?;
     let offer_dir = canon_base.join(&safe_id);
     if !offer_dir.exists() {
@@ -459,6 +535,7 @@ pub fn list_offer_attachments(
 
 #[tauri::command(rename_all = "camelCase")]
 pub fn list_all_offer_attachments(
+    app: tauri::AppHandle,
     base_dir: String,
 ) -> Result<HashMap<String, Vec<OfferAttachmentMeta>>, String> {
     let trimmed = base_dir.trim();
@@ -470,6 +547,7 @@ pub fn list_all_offer_attachments(
         return Ok(HashMap::new());
     }
     let canon_base = canonicalize_existing_base_dir(trimmed)?;
+    ensure_safe_base_dir_root(&canon_base, &app_forbidden_dirs(&app))?;
     let mut map = HashMap::new();
     let entries = fs::read_dir(&canon_base)
         .map_err(|e| format!("Errore scansione cartella allegati: {}", e))?;
@@ -498,9 +576,12 @@ pub fn list_all_offer_attachments(
 
 #[tauri::command(rename_all = "camelCase")]
 pub fn read_offer_attachment_data_url(
+    app: tauri::AppHandle,
     base_dir: String,
     relative_path: String,
 ) -> Result<String, String> {
+    let canon_base = canonicalize_existing_base_dir(&base_dir)?;
+    ensure_safe_base_dir_root(&canon_base, &app_forbidden_dirs(&app))?;
     let target = resolve_safe_relative_path(&base_dir, &relative_path)?;
     crate::validate_allowed_extension(&target, ALLOWED_ATTACHMENT_EXTENSIONS)?;
     let bytes = fs::read(&target).map_err(|e| format!("Impossibile leggere il file: {}", e))?;
@@ -515,6 +596,8 @@ pub fn open_offer_attachment(
     base_dir: String,
     relative_path: String,
 ) -> Result<(), String> {
+    let canon_base = canonicalize_existing_base_dir(&base_dir)?;
+    ensure_safe_base_dir_root(&canon_base, &app_forbidden_dirs(&app))?;
     let target = resolve_safe_relative_path(&base_dir, &relative_path)?;
     crate::validate_allowed_extension(&target, ALLOWED_ATTACHMENT_EXTENSIONS)?;
     let display_path = crate::strip_windows_verbatim_prefix(&target);
@@ -525,8 +608,13 @@ pub fn open_offer_attachment(
 }
 
 #[tauri::command(rename_all = "camelCase")]
-pub fn delete_offer_attachment(base_dir: String, relative_path: String) -> Result<(), String> {
+pub fn delete_offer_attachment(
+    app: tauri::AppHandle,
+    base_dir: String,
+    relative_path: String,
+) -> Result<(), String> {
     let canon_base = canonicalize_existing_base_dir(&base_dir)?;
+    ensure_safe_base_dir_root(&canon_base, &app_forbidden_dirs(&app))?;
     let rel = Path::new(relative_path.trim());
     let mut clean_parts = Vec::new();
     for comp in rel.components() {
@@ -570,7 +658,11 @@ pub fn delete_offer_attachment(base_dir: String, relative_path: String) -> Resul
 }
 
 #[tauri::command(rename_all = "camelCase")]
-pub fn delete_offer_attachments_dir(base_dir: String, offer_id: String) -> Result<(), String> {
+pub fn delete_offer_attachments_dir(
+    app: tauri::AppHandle,
+    base_dir: String,
+    offer_id: String,
+) -> Result<(), String> {
     let trimmed = base_dir.trim();
     if trimmed.is_empty() {
         return Ok(());
@@ -580,6 +672,7 @@ pub fn delete_offer_attachments_dir(base_dir: String, offer_id: String) -> Resul
         return Ok(());
     }
     let canon_base = canonicalize_existing_base_dir(trimmed)?;
+    ensure_safe_base_dir_root(&canon_base, &app_forbidden_dirs(&app))?;
     let safe_id = sanitize_offer_id(&offer_id)?;
     let offer_dir = canon_base.join(&safe_id);
     if !offer_dir.exists() {
@@ -589,7 +682,22 @@ pub fn delete_offer_attachments_dir(base_dir: String, offer_id: String) -> Resul
     if canon_offer == canon_base {
         return Err("Percorso sottocartella offerta non valido.".to_string());
     }
-    fs::remove_dir_all(&canon_offer).map_err(|e| {
+    let entries = fs::read_dir(&canon_offer).map_err(|e| {
+        format!(
+            "Impossibile leggere la cartella allegati dell'offerta: {}",
+            e
+        )
+    })?;
+    for entry in entries.flatten() {
+        let entry_path = entry.path();
+        ensure_not_symlink(&entry_path, "l'allegato da rimuovere")?;
+        if entry_path.is_file() {
+            fs::remove_file(&entry_path).map_err(|e| {
+                format!("Impossibile rimuovere il file allegato dell'offerta: {}", e)
+            })?;
+        }
+    }
+    fs::remove_dir(&canon_offer).map_err(|e| {
         format!(
             "Impossibile rimuovere la cartella allegati dell'offerta: {}",
             e
@@ -650,24 +758,27 @@ mod tests {
         fs::create_dir_all(&base).unwrap();
         let base_str = base.to_string_lossy().to_string();
 
-        for bad in ["payload.bat", "drop.exe", "script.ps1", "xss.svg", "noext"] {
+        for bad in [
+            "payload.bat",
+            "drop.exe",
+            "script.ps1",
+            "xss.svg",
+            "macro.xlsm",
+            "noext",
+        ] {
             assert!(
-                save_offer_attachment(
-                    base_str.clone(),
-                    "offer-1".to_string(),
-                    bad.to_string(),
-                    b"data".to_vec()
-                )
-                .is_err(),
+                save_offer_attachment_inner(&base_str, "offer-1", bad, b"data".to_vec(), &[],)
+                    .is_err(),
                 "expected rejection for {bad}"
             );
         }
 
-        let ok = save_offer_attachment(
-            base_str.clone(),
-            "offer-1".to_string(),
-            "offerta&2026^test%.pdf".to_string(),
+        let ok = save_offer_attachment_inner(
+            &base_str,
+            "offer-1",
+            "offerta&2026^test%.pdf",
             b"%PDF-1.4".to_vec(),
+            &[],
         )
         .expect("pdf attachment should succeed");
         assert!(!ok.name.contains('&'));
@@ -679,17 +790,36 @@ mod tests {
     }
 
     #[test]
-    fn blocks_traversal_in_base_dir_and_relative_path() {
+    fn blocks_traversal_unc_and_forbidden_base_dir() {
         let root = temp_dir("trav");
         let base = root.join("offerte");
+        let app_cfg = root.join("app_config");
         fs::create_dir_all(&base).unwrap();
+        fs::create_dir_all(&app_cfg).unwrap();
 
         let traversal_base = format!("{}\\..\\other", base.to_string_lossy());
-        assert!(save_offer_attachment(
-            traversal_base.clone(),
-            "offer-1".to_string(),
-            "ok.pdf".to_string(),
-            b"%PDF".to_vec()
+        assert!(save_offer_attachment_inner(
+            &traversal_base,
+            "offer-1",
+            "ok.pdf",
+            b"%PDF".to_vec(),
+            &[],
+        )
+        .is_err());
+        assert!(save_offer_attachment_inner(
+            r"\\server\share\offerte",
+            "offer-1",
+            "ok.pdf",
+            b"%PDF".to_vec(),
+            &[],
+        )
+        .is_err());
+        assert!(save_offer_attachment_inner(
+            &app_cfg.to_string_lossy(),
+            "offer-1",
+            "ok.pdf",
+            b"%PDF".to_vec(),
+            &[fs::canonicalize(&app_cfg).unwrap()],
         )
         .is_err());
         assert!(resolve_safe_relative_path(&traversal_base, "offer-1/ok.pdf").is_err());

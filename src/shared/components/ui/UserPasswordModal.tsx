@@ -59,15 +59,19 @@ export const UserPasswordModal: React.FC<UserPasswordModalProps> = ({
         inputRef.current?.focus();
         inputRef.current?.select();
       }
-    } catch {
-      setError("Errore durante la verifica della password.");
+    } catch (err) {
+      setError(
+        err instanceof Error && err.message
+          ? err.message
+          : "Errore durante la verifica della password."
+      );
     } finally {
       setIsVerifying(false);
     }
   };
 
   const alternativeUsers = availableUsers.filter((u) => u.id !== targetUser.id);
-  const unprotectedUser = alternativeUsers.find((u) => !u.require_password || !u.password_hash);
+  const unprotectedUser = alternativeUsers.find((u) => !u.require_password);
 
   // 1. Schermata di blocco all'avvio / F5 (overlay solido a tutto schermo, zero dati visibili dietro)
   if (isStartupLock) {

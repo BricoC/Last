@@ -629,9 +629,17 @@ export const OrdersActiveTab: React.FC<OrdersActiveTabProps> = ({
     const updatedData = { ...node.data, highlights: newHigh };
     node.setData(updatedData);
     gridRef.current.api.redrawRows({ rowNodes: [node] });
-    showToast("Evidenziazione aggiornata");
 
-    void orderSupabaseService.updateCellHighlight(node.data.id, newHigh);
+    try {
+      const ok = await orderSupabaseService.updateCellHighlight(node.data.id, newHigh);
+      if (!ok) {
+        showToast("Errore aggiornamento evidenziazione");
+        return;
+      }
+      showToast("Evidenziazione aggiornata");
+    } catch (err: unknown) {
+      showToast(`Errore aggiornamento evidenziazione: ${err instanceof Error ? err.message : String(err)}`);
+    }
   };
 
   // Sposta una singola riga nel cestino (0ms feedback visivo + Supabase Cloud)
@@ -703,10 +711,19 @@ export const OrdersActiveTab: React.FC<OrdersActiveTabProps> = ({
       });
       setFilledCount(count);
 
-      showToast("Spostato nel cestino");
-
       const targetId = String(row.supabase_id || row.id);
-      void orderSupabaseService.moveToTrash([targetId]);
+      void orderSupabaseService
+        .moveToTrash([targetId])
+        .then((ok) => {
+          if (!ok) {
+            showToast("Errore spostamento nel cestino");
+          } else {
+            showToast("Spostato nel cestino");
+          }
+        })
+        .catch((err: unknown) => {
+          showToast(`Errore spostamento nel cestino: ${err instanceof Error ? err.message : String(err)}`);
+        });
     },
     [currentUser]
   );
@@ -765,10 +782,17 @@ export const OrdersActiveTab: React.FC<OrdersActiveTabProps> = ({
     });
     setFilledCount(count);
 
-    showToast(`${toTrash.length} ordini spostati nel cestino`);
-
     const ids = toTrash.map((r) => String(r.supabase_id || r.id));
-    void orderSupabaseService.moveToTrash(ids);
+    try {
+      const ok = await orderSupabaseService.moveToTrash(ids);
+      if (!ok) {
+        showToast("Errore spostamento nel cestino");
+        return;
+      }
+      showToast(`${toTrash.length} ordini spostati nel cestino`);
+    } catch (err: unknown) {
+      showToast(`Errore spostamento nel cestino: ${err instanceof Error ? err.message : String(err)}`);
+    }
   }, [selectedRows, currentUser]);
 
   // Archivia tutte le righe con Data Ordine compilata (0ms a video + Supabase Cloud)
@@ -792,9 +816,17 @@ export const OrdersActiveTab: React.FC<OrdersActiveTabProps> = ({
     const freshEmpties = Array.from({ length: toArchive.length }, (_, i) => createEmptyRow(i));
     api.applyTransaction({ add: freshEmpties });
     api.onSortChanged();
-    showToast(`${toArchive.length} ordini archiviati con successo!`);
 
-    void orderSupabaseService.archiveOrders(toArchive.map((r) => r.id));
+    try {
+      const ok = await orderSupabaseService.archiveOrders(toArchive.map((r) => r.id));
+      if (!ok) {
+        showToast("Errore archiviazione ordini");
+        return;
+      }
+      showToast(`${toArchive.length} ordini archiviati con successo!`);
+    } catch (err: unknown) {
+      showToast(`Errore archiviazione: ${err instanceof Error ? err.message : String(err)}`);
+    }
   };
 
   // Ricarica manualmente da Supabase Cloud
