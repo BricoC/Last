@@ -18,6 +18,7 @@ export interface DescriptionRichEditorCellProps {
   isInitialCharTyped?: boolean;
   alignClass: string;
   className?: string;
+  style?: React.CSSProperties;
   onCommit: (rowId: string, colId: string, plainVal: string, richHtml?: string | null) => void;
   onCancel: () => void;
   onKeyDown: (
@@ -56,6 +57,7 @@ export const DescriptionRichEditorCell: React.FC<DescriptionRichEditorCellProps>
   isInitialCharTyped = false,
   alignClass,
   className = "",
+  style,
   onCommit,
   onCancel,
   onKeyDown,
@@ -402,7 +404,7 @@ export const DescriptionRichEditorCell: React.FC<DescriptionRichEditorCellProps>
       : null;
 
   return (
-    <td ref={tdRef} className={`p-0 relative ${alignClass} ${className}`}>
+    <td ref={tdRef} style={style} className={`p-0 relative ${alignClass} ${className}`}>
       <div
         ref={editorRef}
         contentEditable

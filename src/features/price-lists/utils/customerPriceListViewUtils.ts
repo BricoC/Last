@@ -77,6 +77,14 @@ export function formatClientEuro(val: number | null | undefined): string {
   })}`;
 }
 
+export function formatClientPercent(val: number | null | undefined): string {
+  if (val == null || isNaN(val)) return "—";
+  return `${val.toLocaleString("it-IT", {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  })}%`;
+}
+
 export function getClientFormattedInitValue(val: any, col: string, char?: string): string {
   if (char !== undefined) return char;
   if (val == null) return "";
@@ -119,14 +127,17 @@ export function filterAndSortClientPriceItems(
   }
 
   if (activeTab === "duplicati") {
+    const getDuplicateKey = (it: ListinoClienteRow) => {
+      const normClient = it.cliente.replace(/^LIST_/, "").trim().toLowerCase();
+      const normDesc = it.descrizione.replace(/[\*\s]+$/, "").trim().toLowerCase();
+      return `${normClient}__${normDesc}`;
+    };
     const seen = new Map<string, number>();
     for (const it of items) {
-      const key = `${it.cliente}__${it.descrizione}`.toLowerCase();
+      const key = getDuplicateKey(it);
       seen.set(key, (seen.get(key) || 0) + 1);
     }
-    filteredDb = filteredDb.filter(
-      (it) => (seen.get(`${it.cliente}__${it.descrizione}`.toLowerCase()) || 0) > 1
-    );
+    filteredDb = filteredDb.filter((it) => (seen.get(getDuplicateKey(it)) || 0) > 1);
   } else if (activeTab === "da_verificare") {
     filteredDb = filteredDb.filter((it) => !it.prezzo_fattura || it.prezzo_fattura <= 0);
   }
@@ -191,15 +202,19 @@ export function updateClientRowWithField(
       break;
     case "acquisto_old":
       updated.acquisto_old = String(rawValue || "").trim() || null;
+      updated.acquisto_old_rich = updated.acquisto_old ? (richHtml ?? null) : null;
       break;
     case "note":
       updated.note = String(rawValue || "").trim() || null;
+      updated.note_rich = updated.note ? (richHtml ?? null) : null;
       break;
     case "note1":
       updated.note1 = String(rawValue || "").trim() || null;
+      updated.note1_rich = updated.note1 ? (richHtml ?? null) : null;
       break;
     case "note2":
       updated.note2 = String(rawValue || "").trim() || null;
+      updated.note2_rich = updated.note2 ? (richHtml ?? null) : null;
       break;
 
     case "acquisto_eur": {

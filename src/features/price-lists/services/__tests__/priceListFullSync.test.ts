@@ -32,6 +32,10 @@ describe("Sincronizzazione completa listini", () => {
     await db.addColumnIfMissing("listini_clienti", "remote_sync_revision", "TEXT");
     await db.addColumnIfMissing("listino_generale", "descrizione_rich", "TEXT");
     await db.addColumnIfMissing("listini_clienti", "descrizione_rich", "TEXT");
+    await db.addColumnIfMissing("listini_clienti", "acquisto_old_rich", "TEXT");
+    await db.addColumnIfMissing("listini_clienti", "note_rich", "TEXT");
+    await db.addColumnIfMissing("listini_clienti", "note1_rich", "TEXT");
+    await db.addColumnIfMissing("listini_clienti", "note2_rich", "TEXT");
     sqlite.exec("CREATE TABLE clients (id TEXT PRIMARY KEY)");
     await migratePendingCloudOperationsV34(db);
     sqlite.exec(`

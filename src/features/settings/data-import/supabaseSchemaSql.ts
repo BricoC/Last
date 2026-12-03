@@ -246,7 +246,15 @@ ALTER TABLE public.listino_generale ADD COLUMN IF NOT EXISTS descrizione_rich TE
 ALTER TABLE public.listini_vari ADD COLUMN IF NOT EXISTS descrizione_rich TEXT;
 ALTER TABLE public.listino_generale_cestino ADD COLUMN IF NOT EXISTS descrizione_rich TEXT;
 ALTER TABLE public.listini_clienti ADD COLUMN IF NOT EXISTS descrizione_rich TEXT;
+ALTER TABLE public.listini_clienti ADD COLUMN IF NOT EXISTS acquisto_old_rich TEXT;
+ALTER TABLE public.listini_clienti ADD COLUMN IF NOT EXISTS note_rich TEXT;
+ALTER TABLE public.listini_clienti ADD COLUMN IF NOT EXISTS note1_rich TEXT;
+ALTER TABLE public.listini_clienti ADD COLUMN IF NOT EXISTS note2_rich TEXT;
 ALTER TABLE public.listini_clienti_cestino ADD COLUMN IF NOT EXISTS descrizione_rich TEXT;
+ALTER TABLE public.listini_clienti_cestino ADD COLUMN IF NOT EXISTS acquisto_old_rich TEXT;
+ALTER TABLE public.listini_clienti_cestino ADD COLUMN IF NOT EXISTS note_rich TEXT;
+ALTER TABLE public.listini_clienti_cestino ADD COLUMN IF NOT EXISTS note1_rich TEXT;
+ALTER TABLE public.listini_clienti_cestino ADD COLUMN IF NOT EXISTS note2_rich TEXT;
 
 -- 4. PREVENTIVI, CESTINO E SEQUENZA
 CREATE TABLE IF NOT EXISTS public.preventivi (

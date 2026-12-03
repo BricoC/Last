@@ -3,6 +3,7 @@ import { Trash2 } from "lucide-react";
 import { ListinoClienteRow } from "../models/priceList";
 import {
   formatClientEuro,
+  formatClientPercent,
   formatDateAaaaMmGg,
 } from "../utils/customerPriceListViewUtils";
 import { CustomerPriceListEditableCell as EditableCell } from "./CustomerPriceListEditableCell";
@@ -16,6 +17,7 @@ export interface CustomerPriceListRowProps {
   editingColId: string | null;
   initialEditChar?: string;
   canEdit: boolean;
+  acquistoOldWidth?: number | null;
   isVisible: (colId: string) => boolean;
   onDeleteRow: (row: ListinoClienteRow) => void;
   onSelectCell: (rowId: string, colId: string, fromKeyboard?: boolean) => void;
@@ -40,6 +42,7 @@ export const CustomerPriceListRow: React.FC<CustomerPriceListRowProps> = ({
   editingColId,
   initialEditChar,
   canEdit,
+  acquistoOldWidth,
   isVisible,
   onDeleteRow,
   onSelectCell,
@@ -48,6 +51,10 @@ export const CustomerPriceListRow: React.FC<CustomerPriceListRowProps> = ({
   onCancelEdit,
   onCellKeyDown,
 }) => {
+  const acquistoOldStyle: React.CSSProperties | undefined = acquistoOldWidth
+    ? { width: `${acquistoOldWidth}px`, minWidth: `${acquistoOldWidth}px`, maxWidth: `${acquistoOldWidth}px` }
+    : undefined;
+
   return (
     <tr
       data-row-active={isRowActive ? "true" : undefined}
@@ -202,7 +209,7 @@ export const CustomerPriceListRow: React.FC<CustomerPriceListRowProps> = ({
           rowId={item.id}
           colId="perc_acquisto"
           value={item.perc_acquisto}
-          displayValue={item.perc_acquisto != null ? `${item.perc_acquisto}%` : "—"}
+          displayValue={formatClientPercent(item.perc_acquisto)}
           align="right"
           isActive={activeColId === "perc_acquisto"}
           isEditing={editingColId === "perc_acquisto"}
@@ -269,6 +276,8 @@ export const CustomerPriceListRow: React.FC<CustomerPriceListRowProps> = ({
           colId="acquisto_old"
           value={item.acquisto_old || (item.prezzo_acquisto ? String(item.prezzo_acquisto) : "")}
           displayValue={item.acquisto_old || (item.prezzo_acquisto ? String(item.prezzo_acquisto) : "—")}
+          richHtml={item.acquisto_old_rich}
+          style={acquistoOldStyle}
           isActive={activeColId === "acquisto_old"}
           isEditing={editingColId === "acquisto_old"}
           shouldScroll={shouldScrollRow}
@@ -279,9 +288,9 @@ export const CustomerPriceListRow: React.FC<CustomerPriceListRowProps> = ({
           onCommit={onCommitCell}
           onCancel={onCancelEdit}
           onKeyDown={onCellKeyDown}
-          className={`border-r border-[var(--border)]/30 text-xs font-medium truncate max-w-[180px] ${
-            isRowActive ? "text-amber-200" : "text-amber-400/80"
-          }`}
+          className={`border-r border-[var(--border)]/30 text-xs font-medium truncate ${
+            acquistoOldWidth ? "" : "max-w-[180px]"
+          } ${isRowActive ? "text-amber-200" : "text-amber-400/80"}`}
         />
       )}
       {isVisible("ricarico") && (
@@ -300,6 +309,7 @@ export const CustomerPriceListRow: React.FC<CustomerPriceListRowProps> = ({
           colId="note"
           value={item.note}
           displayValue={item.note || "—"}
+          richHtml={item.note_rich}
           isActive={activeColId === "note"}
           isEditing={editingColId === "note"}
           shouldScroll={shouldScrollRow}
@@ -316,24 +326,48 @@ export const CustomerPriceListRow: React.FC<CustomerPriceListRowProps> = ({
         />
       )}
       {isVisible("note1") && (
-        <td
-          onMouseDown={() => onSelectCell(item.id, "descrizione")}
-          className={`px-2.5 py-1.5 text-left border-r border-[var(--border)]/30 truncate max-w-[120px] cursor-pointer ${
+        <EditableCell
+          rowId={item.id}
+          colId="note1"
+          value={item.note1}
+          displayValue={item.note1 || "—"}
+          richHtml={item.note1_rich}
+          isActive={activeColId === "note1"}
+          isEditing={editingColId === "note1"}
+          shouldScroll={shouldScrollRow}
+          initialChar={editingColId === "note1" ? initialEditChar : undefined}
+          canEdit={canEdit}
+          onSelectCell={onSelectCell}
+          onStartEdit={onStartEdit}
+          onCommit={onCommitCell}
+          onCancel={onCancelEdit}
+          onKeyDown={onCellKeyDown}
+          className={`border-r border-[var(--border)]/30 truncate max-w-[120px] ${
             isRowActive ? "text-sky-100" : "text-[var(--muted-foreground)]"
           }`}
-        >
-          {item.note1 || "—"}
-        </td>
+        />
       )}
       {isVisible("note2") && (
-        <td
-          onMouseDown={() => onSelectCell(item.id, "descrizione")}
-          className={`px-2.5 py-1.5 text-left border-r border-[var(--border)]/30 truncate max-w-[120px] cursor-pointer ${
+        <EditableCell
+          rowId={item.id}
+          colId="note2"
+          value={item.note2}
+          displayValue={item.note2 || "—"}
+          richHtml={item.note2_rich}
+          isActive={activeColId === "note2"}
+          isEditing={editingColId === "note2"}
+          shouldScroll={shouldScrollRow}
+          initialChar={editingColId === "note2" ? initialEditChar : undefined}
+          canEdit={canEdit}
+          onSelectCell={onSelectCell}
+          onStartEdit={onStartEdit}
+          onCommit={onCommitCell}
+          onCancel={onCancelEdit}
+          onKeyDown={onCellKeyDown}
+          className={`border-r border-[var(--border)]/30 truncate max-w-[120px] ${
             isRowActive ? "text-sky-100" : "text-[var(--muted-foreground)]"
           }`}
-        >
-          {item.note2 || "—"}
-        </td>
+        />
       )}
     </tr>
   );

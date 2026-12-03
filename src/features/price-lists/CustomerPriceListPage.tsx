@@ -98,9 +98,32 @@ export const CustomerPriceListPage: React.FC<CustomerPriceListPageProps> = ({ wi
   const { triggerNier } = useEasterEggStore();
 
   const [visibleCount, setVisibleCount] = useState(CUSTOMER_LIST_BATCH_SIZE);
-  const [sortField, setSortField] = useState<CustomerPriceListSortField>("cliente");
+  const [sortField, setSortField] = useState<CustomerPriceListSortField>("descrizione");
   const [sortAsc, setSortAsc] = useState(true);
   const [tableZoom, setTableZoom] = usePriceListZoom("price_list_zoom_clients");
+  const [acquistoOldWidth, setAcquistoOldWidth] = useState<number | null>(() => {
+    try {
+      const saved = localStorage.getItem("client_price_list_acquisto_old_width");
+      if (!saved) return null;
+      const parsed = Number(saved);
+      return Number.isFinite(parsed) && parsed >= 90 && parsed <= 800 ? parsed : null;
+    } catch {
+      return null;
+    }
+  });
+
+  const handleChangeAcquistoOldWidth = useCallback((width: number | null) => {
+    setAcquistoOldWidth(width);
+    try {
+      if (width == null) {
+        localStorage.removeItem("client_price_list_acquisto_old_width");
+      } else {
+        localStorage.setItem("client_price_list_acquisto_old_width", String(width));
+      }
+    } catch {
+      // ignore localStorage errors
+    }
+  }, []);
 
   // Ref container per scroll infinito e virtualizzazione progressiva
   const tableContainerRef = useRef<HTMLDivElement>(null);
@@ -754,6 +777,9 @@ export const CustomerPriceListPage: React.FC<CustomerPriceListPageProps> = ({ wi
             shouldScrollTopRow={activeCell?.rowId === newTopRow.id && isKeyboardNavRef.current}
             initialEditChar={initialEditChar}
             canEdit={canEdit}
+            acquistoOldWidth={acquistoOldWidth}
+            onChangeAcquistoOldWidth={handleChangeAcquistoOldWidth}
+            tableZoom={tableZoom}
             onSelectCell={selectCell}
             onStartEdit={startEditing}
             onCommitCell={commitCellEdit}
@@ -776,6 +802,7 @@ export const CustomerPriceListPage: React.FC<CustomerPriceListPageProps> = ({ wi
                   editingColId={isRowEditing ? editingCell.colId : null}
                   initialEditChar={isRowEditing ? initialEditChar : undefined}
                   canEdit={canEdit}
+                  acquistoOldWidth={acquistoOldWidth}
                   isVisible={isVisible}
                   onDeleteRow={(row) => void handleDeleteRow(row)}
                   onSelectCell={selectCell}

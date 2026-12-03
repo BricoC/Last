@@ -47,7 +47,7 @@ function buildAuthHeaders(anonKey: string, extra?: Record<string, string>): Reco
 }
 
 const CLIENT_SELECT_FIELDS =
-  "id,last_write_key,last_sync_revision,created_at,updated_at,cliente,fornitore,codice_articolo,descrizione,descrizione_rich,prezzo_fattura,prezzo_acquisto,acquisto_eur,perc_acquisto,data_acquisto,acquisto_old,ricarico,data_ref,note,note1,note2";
+  "id,last_write_key,last_sync_revision,created_at,updated_at,cliente,fornitore,codice_articolo,descrizione,descrizione_rich,prezzo_fattura,prezzo_acquisto,acquisto_eur,perc_acquisto,data_acquisto,acquisto_old,acquisto_old_rich,ricarico,data_ref,note,note_rich,note1,note1_rich,note2,note2_rich";
 
 function mapSupabaseClientRow(r: any): ListinoClienteRow {
   return {
@@ -63,11 +63,15 @@ function mapSupabaseClientRow(r: any): ListinoClienteRow {
     perc_acquisto: r.perc_acquisto != null ? Number(r.perc_acquisto) : null,
     data_acquisto: r.data_acquisto ?? null,
     acquisto_old: r.acquisto_old ?? null,
+    acquisto_old_rich: r.acquisto_old_rich ?? null,
     ricarico: r.ricarico != null && String(r.ricarico).trim() !== "" ? String(r.ricarico).trim() : null,
     data_ref: r.data_ref ?? null,
     note: r.note ?? null,
+    note_rich: r.note_rich ?? null,
     note1: r.note1 ?? null,
+    note1_rich: r.note1_rich ?? null,
     note2: r.note2 ?? null,
+    note2_rich: r.note2_rich ?? null,
     created_at: r.created_at ?? undefined,
     updated_at: r.updated_at ?? undefined,
     remote_sync_revision: r.last_sync_revision == null ? null : String(r.last_sync_revision),
@@ -88,11 +92,15 @@ function clientPriceListPayload(row: ListinoClienteRow, updatedAt: string) {
     perc_acquisto: row.perc_acquisto ?? null,
     data_acquisto: row.data_acquisto ?? null,
     acquisto_old: row.acquisto_old ?? null,
+    acquisto_old_rich: row.acquisto_old_rich ?? null,
     ricarico: row.ricarico ?? null,
     data_ref: row.data_ref ?? null,
     note: row.note ?? null,
+    note_rich: row.note_rich ?? null,
     note1: row.note1 ?? null,
+    note1_rich: row.note1_rich ?? null,
     note2: row.note2 ?? null,
+    note2_rich: row.note2_rich ?? null,
     updated_at: updatedAt,
     modificato_da: "Operatore",
   };
@@ -698,11 +706,15 @@ export class PriceListSyncService {
         perc_acquisto: r.perc_acquisto,
         data_acquisto: r.data_acquisto,
         acquisto_old: r.acquisto_old,
+        acquisto_old_rich: r.acquisto_old_rich ?? null,
         ricarico: r.ricarico,
         data_ref: r.data_ref,
         note: r.note,
+        note_rich: r.note_rich ?? null,
         note1: r.note1,
+        note1_rich: r.note1_rich ?? null,
         note2: r.note2,
+        note2_rich: r.note2_rich ?? null,
       };
       await send(url(trashTable), "POST", payload);
       const { table, remoteId } = priceListCloudTarget(scope, r);

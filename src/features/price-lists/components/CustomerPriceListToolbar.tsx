@@ -218,7 +218,7 @@ export const CustomerPriceListToolbar: React.FC<CustomerPriceListToolbarProps> =
               disabled={unsavedCount === 0 || isSaving}
               className={`flex items-center space-x-1.5 px-3 py-1.5 rounded-md text-xs font-semibold shadow-xs transition-colors ${
                 unsavedCount > 0
-                  ? "bg-amber-500 hover:bg-amber-600 text-black cursor-pointer animate-pulse font-bold"
+                  ? "bg-emerald-600 hover:bg-emerald-500 text-white cursor-pointer animate-pulse font-bold"
                   : "bg-[var(--background)] border border-[var(--border)] text-[var(--muted-foreground)] opacity-70 cursor-default"
               }`}
               title={

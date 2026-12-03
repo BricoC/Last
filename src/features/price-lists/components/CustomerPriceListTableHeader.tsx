@@ -1,9 +1,10 @@
-import React from "react";
+import React, { useRef } from "react";
 import { ArrowUpDown, Plus } from "lucide-react";
 import { ListinoClienteRow } from "../models/priceList";
 import {
   CustomerPriceListSortField,
   formatClientEuro,
+  formatClientPercent,
   getTodayAaaaMmGg,
 } from "../utils/customerPriceListViewUtils";
 import { CustomerPriceListEditableCell as EditableCell } from "./CustomerPriceListEditableCell";
@@ -18,6 +19,9 @@ export interface CustomerPriceListTableHeaderProps {
   shouldScrollTopRow: boolean;
   initialEditChar?: string;
   canEdit: boolean;
+  acquistoOldWidth?: number | null;
+  onChangeAcquistoOldWidth?: (width: number | null) => void;
+  tableZoom?: number;
   onSelectCell: (rowId: string, colId: string, fromKeyboard?: boolean) => void;
   onStartEdit: (rowId: string, colId: string, char?: string) => void;
   onCommitCell: (rowId: string, colId: string, val: string, richHtml?: string | null) => void;
@@ -41,12 +45,44 @@ export const CustomerPriceListTableHeader: React.FC<CustomerPriceListTableHeader
   shouldScrollTopRow,
   initialEditChar,
   canEdit,
+  acquistoOldWidth,
+  onChangeAcquistoOldWidth,
+  tableZoom = 100,
   onSelectCell,
   onStartEdit,
   onCommitCell,
   onCancelEdit,
   onCellKeyDown,
 }) => {
+  const acquistoOldThRef = useRef<HTMLTableCellElement>(null);
+  const acquistoOldStyle: React.CSSProperties | undefined = acquistoOldWidth
+    ? { width: `${acquistoOldWidth}px`, minWidth: `${acquistoOldWidth}px`, maxWidth: `${acquistoOldWidth}px` }
+    : undefined;
+
+  const handleStartResizeAcquistoOld = (e: React.MouseEvent) => {
+    if (!onChangeAcquistoOldWidth) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const startX = e.clientX;
+    const zoomFactor = Math.max(0.25, tableZoom / 100);
+    const initialWidth =
+      acquistoOldWidth ?? acquistoOldThRef.current?.getBoundingClientRect().width ?? 144;
+
+    const handleMouseMove = (moveEvent: MouseEvent) => {
+      const delta = (moveEvent.clientX - startX) / zoomFactor;
+      const nextWidth = Math.max(90, Math.min(800, Math.round(initialWidth + delta)));
+      onChangeAcquistoOldWidth(nextWidth);
+    };
+
+    const handleMouseUp = () => {
+      window.removeEventListener("mousemove", handleMouseMove);
+      window.removeEventListener("mouseup", handleMouseUp);
+    };
+
+    window.addEventListener("mousemove", handleMouseMove);
+    window.addEventListener("mouseup", handleMouseUp);
+  };
+
   return (
     <thead className="bg-[var(--card)] border-b border-[var(--border)] text-[var(--muted-foreground)] font-mono text-[11px] sticky top-0 z-20 select-none shadow-sm">
       <tr>
@@ -155,13 +191,29 @@ export const CustomerPriceListTableHeader: React.FC<CustomerPriceListTableHeader
         )}
         {isVisible("acquisto_old") && (
           <th
-            className="px-2.5 py-2 text-left cursor-pointer hover:text-[var(--foreground)] border-r border-[var(--border)]/40 w-36 text-amber-400/80"
+            ref={acquistoOldThRef}
+            style={acquistoOldStyle}
+            className={`relative px-2.5 py-2 text-left cursor-pointer hover:text-[var(--foreground)] border-r border-[var(--border)]/40 text-amber-400/80 ${
+              acquistoOldWidth ? "" : "w-36"
+            }`}
             onClick={() => onToggleSort("acquisto_old")}
           >
-            <div className="flex items-center justify-between">
-              <span>ACQUISTO OLD</span>
-              <ArrowUpDown className="w-3 h-3 ml-1" />
+            <div className="flex items-center justify-between pr-1">
+              <span className="truncate">ACQUISTO OLD</span>
+              <ArrowUpDown className="w-3 h-3 ml-1 shrink-0" />
             </div>
+            {onChangeAcquistoOldWidth && (
+              <div
+                onMouseDown={handleStartResizeAcquistoOld}
+                onClick={(e) => e.stopPropagation()}
+                onDoubleClick={(e) => {
+                  e.stopPropagation();
+                  onChangeAcquistoOldWidth(null);
+                }}
+                title="Trascina per allargare/stringere (doppio click per ripristinare)"
+                className="absolute right-0 top-0 bottom-0 w-1.5 cursor-col-resize hover:bg-amber-400/60 active:bg-amber-400 z-10"
+              />
+            )}
           </th>
         )}
         {isVisible("ricarico") && (
@@ -302,7 +354,7 @@ export const CustomerPriceListTableHeader: React.FC<CustomerPriceListTableHeader
             rowId={newTopRow.id}
             colId="perc_acquisto"
             value={newTopRow.perc_acquisto}
-            displayValue={newTopRow.perc_acquisto != null ? `${newTopRow.perc_acquisto}%` : "—"}
+            displayValue={formatClientPercent(newTopRow.perc_acquisto)}
             align="right"
             isActive={activeCell?.rowId === newTopRow.id && activeCell?.colId === "perc_acquisto"}
             isEditing={editingCell?.rowId === newTopRow.id && editingCell?.colId === "perc_acquisto"}
@@ -363,6 +415,8 @@ export const CustomerPriceListTableHeader: React.FC<CustomerPriceListTableHeader
             colId="acquisto_old"
             value={newTopRow.acquisto_old}
             displayValue={newTopRow.acquisto_old || "—"}
+            richHtml={newTopRow.acquisto_old_rich}
+            style={acquistoOldStyle}
             isActive={activeCell?.rowId === newTopRow.id && activeCell?.colId === "acquisto_old"}
             isEditing={editingCell?.rowId === newTopRow.id && editingCell?.colId === "acquisto_old"}
             shouldScroll={shouldScrollTopRow}
@@ -387,6 +441,7 @@ export const CustomerPriceListTableHeader: React.FC<CustomerPriceListTableHeader
             colId="note"
             value={newTopRow.note}
             displayValue={newTopRow.note || "—"}
+            richHtml={newTopRow.note_rich}
             isActive={activeCell?.rowId === newTopRow.id && activeCell?.colId === "note"}
             isEditing={editingCell?.rowId === newTopRow.id && editingCell?.colId === "note"}
             shouldScroll={shouldScrollTopRow}
@@ -401,10 +456,44 @@ export const CustomerPriceListTableHeader: React.FC<CustomerPriceListTableHeader
           />
         )}
         {isVisible("note1") && (
-          <td className="px-2.5 py-1.5 text-left border-r border-[var(--border)]/40 text-[var(--muted-foreground)]">—</td>
+          <EditableCell
+            rowId={newTopRow.id}
+            colId="note1"
+            value={newTopRow.note1}
+            displayValue={newTopRow.note1 || "—"}
+            richHtml={newTopRow.note1_rich}
+            isActive={activeCell?.rowId === newTopRow.id && activeCell?.colId === "note1"}
+            isEditing={editingCell?.rowId === newTopRow.id && editingCell?.colId === "note1"}
+            shouldScroll={shouldScrollTopRow}
+            initialChar={editingCell?.rowId === newTopRow.id && editingCell?.colId === "note1" ? initialEditChar : undefined}
+            canEdit={canEdit}
+            onSelectCell={onSelectCell}
+            onStartEdit={onStartEdit}
+            onCommit={onCommitCell}
+            onCancel={onCancelEdit}
+            onKeyDown={onCellKeyDown}
+            className="border-r border-[var(--border)]/40 text-[var(--muted-foreground)]"
+          />
         )}
         {isVisible("note2") && (
-          <td className="px-2.5 py-1.5 text-left border-r border-[var(--border)]/40 text-[var(--muted-foreground)]">—</td>
+          <EditableCell
+            rowId={newTopRow.id}
+            colId="note2"
+            value={newTopRow.note2}
+            displayValue={newTopRow.note2 || "—"}
+            richHtml={newTopRow.note2_rich}
+            isActive={activeCell?.rowId === newTopRow.id && activeCell?.colId === "note2"}
+            isEditing={editingCell?.rowId === newTopRow.id && editingCell?.colId === "note2"}
+            shouldScroll={shouldScrollTopRow}
+            initialChar={editingCell?.rowId === newTopRow.id && editingCell?.colId === "note2" ? initialEditChar : undefined}
+            canEdit={canEdit}
+            onSelectCell={onSelectCell}
+            onStartEdit={onStartEdit}
+            onCommit={onCommitCell}
+            onCancel={onCancelEdit}
+            onKeyDown={onCellKeyDown}
+            className="border-r border-[var(--border)]/40 text-[var(--muted-foreground)]"
+          />
         )}
       </tr>
     </thead>

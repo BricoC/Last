@@ -617,8 +617,8 @@ export class PriceListRepository {
       const params: unknown[] = [];
 
       chunk.forEach((row, rIdx) => {
-        const offset = rIdx * 21;
-        const placeholders = Array.from({ length: 21 }, (_, pIdx) => `$${offset + pIdx + 1}`).join(", ");
+        const offset = rIdx * 25;
+        const placeholders = Array.from({ length: 25 }, (_, pIdx) => `$${offset + pIdx + 1}`).join(", ");
         valueClauses.push(`(${placeholders})`);
 
         if (source === "local") {
@@ -638,11 +638,15 @@ export class PriceListRepository {
           cleanNum5(row.perc_acquisto),
           row.data_acquisto ?? null,
           row.acquisto_old ?? null,
+          row.acquisto_old_rich ?? null,
           row.ricarico != null && String(row.ricarico).trim() !== "" ? String(row.ricarico).trim() : null,
           row.data_ref ?? null,
           row.note ?? null,
+          row.note_rich ?? null,
           row.note1 ?? null,
+          row.note1_rich ?? null,
           row.note2 ?? null,
+          row.note2_rich ?? null,
           row.created_at || new Date().toISOString(),
           row.updated_at || new Date().toISOString(),
           source === "local" ? row.sync_revision : null,
@@ -657,8 +661,9 @@ export class PriceListRepository {
       const sql = `INSERT INTO listini_clienti (
           id, cliente, fornitore, codice_articolo, descrizione, descrizione_rich,
           prezzo_fattura, prezzo_acquisto, acquisto_eur, perc_acquisto,
-          data_acquisto, acquisto_old, ricarico, data_ref,
-          note, note1, note2, created_at, updated_at, sync_revision, remote_sync_revision
+          data_acquisto, acquisto_old, acquisto_old_rich, ricarico, data_ref,
+          note, note_rich, note1, note1_rich, note2, note2_rich,
+          created_at, updated_at, sync_revision, remote_sync_revision
         ) ${source === "cloud"
           ? `SELECT * FROM (VALUES ${valueClauses.join(", ")}) AS incoming
              WHERE NOT EXISTS (
@@ -679,11 +684,15 @@ export class PriceListRepository {
           perc_acquisto = excluded.perc_acquisto,
           data_acquisto = excluded.data_acquisto,
           acquisto_old = excluded.acquisto_old,
+          acquisto_old_rich = excluded.acquisto_old_rich,
           ricarico = excluded.ricarico,
           data_ref = excluded.data_ref,
           note = excluded.note,
+          note_rich = excluded.note_rich,
           note1 = excluded.note1,
+          note1_rich = excluded.note1_rich,
           note2 = excluded.note2,
+          note2_rich = excluded.note2_rich,
           updated_at = excluded.updated_at,
           sync_revision = excluded.sync_revision,
           remote_sync_revision = COALESCE(excluded.remote_sync_revision, listini_clienti.remote_sync_revision)
@@ -717,8 +726,9 @@ export class PriceListRepository {
       writes.push({ sql: `INSERT INTO listini_clienti_cestino (
           id, deleted_at, deleted_by, cliente, fornitore, codice_articolo, descrizione, descrizione_rich,
           prezzo_fattura, prezzo_acquisto, acquisto_eur, perc_acquisto, data_acquisto,
-          acquisto_old, ricarico, data_ref, note, note1, note2, created_at, updated_at
-        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21)
+          acquisto_old, acquisto_old_rich, ricarico, data_ref,
+          note, note_rich, note1, note1_rich, note2, note2_rich, created_at, updated_at
+        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25)
         ON CONFLICT(id) DO UPDATE SET
           deleted_at = excluded.deleted_at,
           deleted_by = excluded.deleted_by,
@@ -733,11 +743,15 @@ export class PriceListRepository {
           perc_acquisto = excluded.perc_acquisto,
           data_acquisto = excluded.data_acquisto,
           acquisto_old = excluded.acquisto_old,
+          acquisto_old_rich = excluded.acquisto_old_rich,
           ricarico = excluded.ricarico,
           data_ref = excluded.data_ref,
           note = excluded.note,
+          note_rich = excluded.note_rich,
           note1 = excluded.note1,
+          note1_rich = excluded.note1_rich,
           note2 = excluded.note2,
+          note2_rich = excluded.note2_rich,
           updated_at = excluded.updated_at;`,
         params: [
           row.id,
@@ -754,11 +768,15 @@ export class PriceListRepository {
           cleanNum5(row.perc_acquisto),
           row.data_acquisto ?? null,
           row.acquisto_old ?? null,
+          row.acquisto_old_rich ?? null,
           row.ricarico != null && String(row.ricarico).trim() !== "" ? String(row.ricarico).trim() : null,
           row.data_ref ?? null,
           row.note ?? null,
+          row.note_rich ?? null,
           row.note1 ?? null,
+          row.note1_rich ?? null,
           row.note2 ?? null,
+          row.note2_rich ?? null,
           row.created_at ?? null,
           row.updated_at ?? null,
         ],

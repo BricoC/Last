@@ -43,7 +43,7 @@ describe("customerPriceListViewUtils", () => {
 
   it("filters by client, duplicati, da_verificare, and pins new rows at top", () => {
     const dupA = { ...baseClientRow, id: "c-1", cliente: "ALFA SRL", descrizione: "Viti" };
-    const dupB = { ...baseClientRow, id: "c-2", cliente: "ALFA SRL", descrizione: "Viti" };
+    const dupB = { ...baseClientRow, id: "c-2", cliente: "LIST_ALFA SRL", descrizione: "Viti**" };
     const noPrice = { ...baseClientRow, id: "c-3", cliente: "BETA SPA", descrizione: "Bulloni", prezzo_fattura: null };
     const newRow = { ...createBlankClientRow("ALFA SRL"), descrizione: "Zeta nuovo" };
 

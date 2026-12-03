@@ -41,11 +41,15 @@ export interface ListinoClienteRow {
   perc_acquisto?: number | null;
   data_acquisto?: string | null;
   acquisto_old?: string | null;
+  acquisto_old_rich?: string | null;
   ricarico: string | null;
   data_ref?: string | null;
   note: string | null;
+  note_rich?: string | null;
   note1: string | null;
+  note1_rich?: string | null;
   note2: string | null;
+  note2_rich?: string | null;
   created_at?: string;
   updated_at?: string;
   sync_revision?: string | null;

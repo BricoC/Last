@@ -632,6 +632,16 @@ const MIGRATIONS: Migration[] = [
       )`);
     },
   },
+  {
+    version: 49,
+    name: "add_client_price_list_extra_rich_columns",
+    up: async (db) => {
+      for (const col of ["acquisto_old_rich", "note_rich", "note1_rich", "note2_rich"]) {
+        await db.addColumnIfMissing("listini_clienti", col, "TEXT");
+        await db.addColumnIfMissing("listini_clienti_cestino", col, "TEXT");
+      }
+    },
+  },
 ];
 
 const BUSY_RETRY_DELAYS_MS = [150, 300, 600, 1200, 2000];

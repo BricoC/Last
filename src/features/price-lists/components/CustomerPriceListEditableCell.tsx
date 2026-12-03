@@ -10,6 +10,7 @@ interface CellInputEditorProps {
   isInitialCharTyped: boolean;
   alignClass: string;
   className?: string;
+  style?: React.CSSProperties;
   onCommit: (rowId: string, colId: string, val: string) => void;
   onCancel: () => void;
   onKeyDown: (e: React.KeyboardEvent, rowId: string, colId: string, currentValStr: string) => void;
@@ -22,6 +23,7 @@ const CellInputEditor: React.FC<CellInputEditorProps> = ({
   isInitialCharTyped,
   alignClass,
   className = "",
+  style,
   onCommit,
   onCancel,
   onKeyDown,
@@ -48,7 +50,7 @@ const CellInputEditor: React.FC<CellInputEditorProps> = ({
       : undefined;
 
   return (
-    <td className={`p-0 relative ${alignClass} ${className}`}>
+    <td style={style} className={`p-0 relative ${alignClass} ${className}`}>
       <input
         ref={inputRef}
         autoFocus
@@ -101,7 +103,10 @@ export interface CustomerPriceListEditableCellProps {
     currentRichHtml?: string | null
   ) => void;
   className?: string;
+  style?: React.CSSProperties;
 }
+
+const RICH_TEXT_COLS = new Set(["descrizione", "acquisto_old", "note", "note1", "note2"]);
 
 export const CustomerPriceListEditableCell: React.FC<CustomerPriceListEditableCellProps> = memo(
   ({
@@ -122,12 +127,15 @@ export const CustomerPriceListEditableCell: React.FC<CustomerPriceListEditableCe
     onCancel,
     onKeyDown,
     className = "",
+    style,
   }) => {
     const tdRef = useRef<HTMLTableCellElement>(null);
     const alignClass =
       align === "right" ? "text-right" : align === "center" ? "text-center" : "text-left";
-    const effectiveRichHtml =
-      colId === "descrizione" ? getEffectiveDescriptionRichHtml(value, richHtml) : null;
+    const isRichTextCol = RICH_TEXT_COLS.has(colId);
+    const effectiveRichHtml = isRichTextCol
+      ? getEffectiveDescriptionRichHtml(value, richHtml)
+      : null;
 
     useEffect(() => {
       if (isActive && !isEditing && tdRef.current) {
@@ -148,7 +156,7 @@ export const CustomerPriceListEditableCell: React.FC<CustomerPriceListEditableCe
     }, [isActive, isEditing, shouldScroll]);
 
     if (isEditing) {
-      if (colId === "descrizione" && canEdit) {
+      if (isRichTextCol && canEdit) {
         return (
           <DescriptionRichEditorCell
             rowId={rowId}
@@ -158,6 +166,7 @@ export const CustomerPriceListEditableCell: React.FC<CustomerPriceListEditableCe
             isInitialCharTyped={initialChar !== undefined}
             alignClass={alignClass}
             className={className}
+            style={style}
             onCommit={onCommit}
             onCancel={onCancel}
             onKeyDown={onKeyDown}
@@ -173,6 +182,7 @@ export const CustomerPriceListEditableCell: React.FC<CustomerPriceListEditableCe
           isInitialCharTyped={initialChar !== undefined}
           alignClass={alignClass}
           className={className}
+          style={style}
           onCommit={onCommit}
           onCancel={onCancel}
           onKeyDown={onKeyDown}
@@ -183,6 +193,7 @@ export const CustomerPriceListEditableCell: React.FC<CustomerPriceListEditableCe
     return (
       <td
         ref={tdRef}
+        style={style}
         onMouseDown={(e) => {
           if (e.button === 0) {
             onSelectCell(rowId, colId);
