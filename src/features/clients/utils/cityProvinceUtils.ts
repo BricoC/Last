@@ -78,16 +78,83 @@ export function parseCityAndProvince(
   };
 }
 
+const LOWERCASE_IT_WORDS = new Set([
+  "di", "del", "della", "dei", "delle", "dello", "degli",
+  "da", "dal", "dalla", "dai", "dalle", "dallo", "dagli",
+  "in", "con", "su", "per", "a", "e", "ed", "il", "lo", "la", "i", "gli", "le",
+]);
+
 /**
- * Ripulisce una stringa città/località da ripetizioni di provincia
- * (es. "LUNATA (LU) (LU) (LU)" -> "LUNATA", "CARRAIA LU (LU)" -> "CARRAIA").
- * Usata per il campo città nei DDT dove non va aggiunta automaticamente la provincia tra parentesi.
+ * Formatta un testo (indirizzo, località, destinazione) con iniziale maiuscola e resto minuscolo,
+ * mantenendo maiuscole le sigle con numeri (es. "CV7", "218/A", "SS12") e le sigle provincia "(LU)",
+ * e minuscole le preposizioni italiane non iniziali (es. "Via di Carraia", "Pieve di Compito").
+ */
+export function formatDdtTitleCase(raw?: string | null): string {
+  const cleaned = (raw || "").trim().replace(/\s+/g, " ");
+  if (!cleaned) return "";
+
+  return cleaned
+    .split(" ")
+    .map((token, idx) => {
+      // Sigla provincia tra parentesi es. "(lu)" -> "(LU)"
+      if (/^\([A-Za-z]{2}\)$/.test(token)) {
+        return token.toUpperCase();
+      }
+      // Sigle o civici alfanumerici (es. "CV7", "218/a", "SS12") -> maiuscolo
+      if (/\d/.test(token)) {
+        return token.toUpperCase();
+      }
+      // Gestione apostrofo (es. "D'ANNUNZIO", "DELL'OSTE", "L'AQUILA")
+      if (token.includes("'")) {
+        const parts = token.split("'");
+        return parts
+          .map((part, pIdx) => {
+            if (!part) return "";
+            const lower = part.toLowerCase();
+            if (pIdx === 0 && idx > 0 && (lower === "d" || lower === "l" || lower === "un")) {
+              return lower;
+            }
+            return lower.charAt(0).toUpperCase() + lower.slice(1);
+          })
+          .join("'");
+      }
+      const lower = token.toLowerCase();
+      if (idx > 0 && LOWERCASE_IT_WORDS.has(lower)) {
+        return lower;
+      }
+      return lower.charAt(0).toUpperCase() + lower.slice(1);
+    })
+    .join(" ");
+}
+
+/**
+ * Formatta il nome cliente/destinazione tutto in MAIUSCOLO.
+ */
+export function formatDdtUpperName(raw?: string | null): string {
+  return (raw || "").trim().replace(/\s+/g, " ").toUpperCase();
+}
+
+/**
+ * Formatta città, provincia e (opzionalmente) CAP per i DDT nella forma "Città - PR":
+ * - Senza CAP: "Carraia - LU"
+ * - Con CAP: "55012 Carraia - LU"
  */
 export function formatCityForDdt(
   rawCity?: string | null,
-  rawProvince?: string | null
+  rawProvince?: string | null,
+  rawPostalCode?: string | null
 ): string {
-  return parseCityAndProvince(rawCity, rawProvince).city;
+  const { city, province } = parseCityAndProvince(rawCity, rawProvince);
+  const formattedCity = formatDdtTitleCase(city);
+  const base =
+    formattedCity && province
+      ? `${formattedCity} - ${province}`
+      : formattedCity || province;
+  const cap = (rawPostalCode || "").trim();
+  if (cap && base) {
+    return base.startsWith(cap) ? base : `${cap} ${base}`;
+  }
+  return base || cap;
 }
 
 /**

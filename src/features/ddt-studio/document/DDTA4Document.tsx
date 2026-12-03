@@ -14,6 +14,7 @@ import {
   formatAddressOrCity,
   formatCascadeDiscountDisplay,
   resolveDestinazioneDisplay,
+  isDdtAllaPorta,
 } from "../utils/ddtCalculations";
 import { paginateDdtRows } from "../utils/ddtPagination";
 
@@ -1043,6 +1044,21 @@ export const DDTA4Document = forwardRef<HTMLDivElement, DDTA4DocumentProps>(
                         <div style={{ fontSize: DDT_CONFIG.footer.fontSizeLabelLogistica, fontStyle: "italic", color: "#3f3f46" }}>
                           Firma conducente:
                         </div>
+                        {(ddt.driver_signature ?? (isDdtAllaPorta(ddt.id) ? "ALLA PORTA" : "")) && (
+                          <div
+                            style={{
+                              fontSize: "14px",
+                              fontWeight: "bold",
+                              marginTop: "1px",
+                              lineHeight: "1.1",
+                              textAlign: "center",
+                              textTransform: "uppercase",
+                              letterSpacing: "0.03em",
+                            }}
+                          >
+                            {ddt.driver_signature ?? "ALLA PORTA"}
+                          </div>
+                        )}
                       </td>
                     </tr>
 
@@ -1090,6 +1106,21 @@ export const DDTA4Document = forwardRef<HTMLDivElement, DDTA4DocumentProps>(
                         <div style={{ fontSize: DDT_CONFIG.footer.fontSizeLabelLogistica, fontStyle: "italic", color: "#3f3f46" }}>
                           Firma cessionario
                         </div>
+                        {(ddt.recipient_signature ?? (isDdtAllaPorta(ddt.id) ? "ALLA PORTA" : "")) && (
+                          <div
+                            style={{
+                              fontSize: "14px",
+                              fontWeight: "bold",
+                              marginTop: "1px",
+                              lineHeight: "1.1",
+                              textAlign: "center",
+                              textTransform: "uppercase",
+                              letterSpacing: "0.03em",
+                            }}
+                          >
+                            {ddt.recipient_signature ?? "ALLA PORTA"}
+                          </div>
+                        )}
                       </td>
                     </tr>
                   </tbody>

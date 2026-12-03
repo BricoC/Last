@@ -4,7 +4,11 @@ import { DdtDocument, DdtAccountOrBalance } from "../models/ddt";
 import { Client, ClientDestination } from "@/features/clients/models/client";
 import { clientRepository } from "@/features/clients/services/clientRepository";
 import { deduplicateDestinations } from "@/features/clients/utils/destinationUtils";
-import { formatCityForDdt } from "@/features/clients/utils/cityProvinceUtils";
+import {
+  formatCityForDdt,
+  formatDdtTitleCase,
+  formatDdtUpperName,
+} from "@/features/clients/utils/cityProvinceUtils";
 import { getDestinationInfo } from "../utils/destinationCleaner";
 
 export interface DDTClienteCardProps {
@@ -105,8 +109,8 @@ export const DDTClienteCard: React.FC<DDTClienteCardProps> = ({
           if (needsAddress || needsCity || needsVat || needsSdi || matchingDestInCity) {
             return {
               ...prev,
-              client_address: prev.client_address || c.address || "",
-              client_city: prev.client_city || formatCityForDdt(c.city, c.province),
+              client_address: prev.client_address || formatDdtTitleCase(c.address),
+              client_city: prev.client_city || formatCityForDdt(c.city, c.province, c.postal_code),
               client_vat: prev.client_vat || c.vat_number || "",
               client_fiscal_code: prev.client_fiscal_code || c.fiscal_code || "",
               client_sdi: prev.client_sdi || c.sdi_code || "",
@@ -145,8 +149,8 @@ export const DDTClienteCard: React.FC<DDTClienteCardProps> = ({
             return {
               ...prev,
               client_id: prev.client_id || exact.id,
-              client_address: prev.client_address || exact.address || "",
-              client_city: prev.client_city || formatCityForDdt(exact.city, exact.province),
+              client_address: prev.client_address || formatDdtTitleCase(exact.address),
+              client_city: prev.client_city || formatCityForDdt(exact.city, exact.province, exact.postal_code),
               client_vat: prev.client_vat || exact.vat_number || "",
               client_fiscal_code: prev.client_fiscal_code || exact.fiscal_code || "",
               client_sdi: prev.client_sdi || exact.sdi_code || "",
@@ -215,35 +219,46 @@ export const DDTClienteCard: React.FC<DDTClienteCardProps> = ({
     }
   }, [selectedIndex, showDropdown]);
 
+  const resolveDestinationCityForEntry = (client: Client, destAddress: string): string => {
+    const normDest = destAddress.trim().toUpperCase();
+    const normClientAddr = (client.address || "").trim().toUpperCase();
+    if (normDest && normClientAddr && normDest === normClientAddr) {
+      return formatCityForDdt(client.city, client.province);
+    }
+    return "";
+  };
+
   const handleSelectClient = (c: Client) => {
     setSelectedClient(c);
 
-    // Destinazione merci:
-    // - Se il cliente ha destinazioni multiple (> 1 sede), imposta SOLO nome ditta e indirizzo di consegna (città vuota)
-    // - Se ha 1 sola sede, mantiene anche la città pulita senza provincia ripetuta
-    const cleanClientCity = formatCityForDdt(c.city, c.province);
-    let destName = c.business_name;
-    let destAddress = c.address || "";
-    let destCity = cleanClientCity;
+    // Spettabile ditta: Nome MAIUSCOLO, Indirizzo Title Case, CAP + Località (PR)
+    const formattedClientName = formatDdtUpperName(c.business_name);
+    const formattedClientAddress = formatDdtTitleCase(c.address);
+    const formattedClientCity = formatCityForDdt(c.city, c.province, c.postal_code);
+    // Destinazione merci: Località (PR) senza CAP (se presente, altrimenti vuoto)
+    const formattedDestCity = formatCityForDdt(c.city, c.province);
+    let destName = formattedClientName;
+    let destAddress = formattedClientAddress;
+    let destCity = formattedDestCity;
 
     if (c.destinations && c.destinations.length > 0) {
       const firstDest = c.destinations[0];
       const destInfo = getDestinationInfo(firstDest, c.business_name);
-      destName = c.business_name;
-      destAddress = destInfo.addressValue;
-      destCity = "";
+      destName = formattedClientName;
+      destAddress = formatDdtTitleCase(destInfo.addressValue);
+      destCity = resolveDestinationCityForEntry(c, destAddress);
     } else if (c.destination_name || c.destination_city) {
-      destName = c.destination_name || c.business_name;
-      destAddress = c.destination_address || c.address || "";
+      destName = formatDdtUpperName(c.destination_name || c.business_name);
+      destAddress = formatDdtTitleCase(c.destination_address || c.address);
       destCity = formatCityForDdt(c.destination_city || c.city || "", c.province);
     }
 
     setDdt((prev) => ({
       ...prev,
       client_id: c.id,
-      client_name: c.business_name,
-      client_address: c.address || "",
-      client_city: cleanClientCity,
+      client_name: formattedClientName,
+      client_address: formattedClientAddress,
+      client_city: formattedClientCity,
       client_vat: c.vat_number || "",
       client_fiscal_code: c.fiscal_code || "",
       client_sdi: c.sdi_code || "",
@@ -592,14 +607,14 @@ export const DDTClienteCard: React.FC<DDTClienteCardProps> = ({
                   {/* Sede Legale */}
                   <div
                     onClick={() => {
-                      const hasMultipleDestinations = (selectedClient?.destinations?.length ?? 0) > 0;
                       setDdt((prev) => ({
                         ...prev,
-                        destination_name: selectedClient?.business_name || prev.client_name || "",
-                        destination_address: selectedClient?.address || prev.client_address || "",
-                        destination_city: hasMultipleDestinations
-                          ? ""
-                          : formatCityForDdt(selectedClient?.city || prev.client_city || "", selectedClient?.province),
+                        destination_name: formatDdtUpperName(selectedClient?.business_name || prev.client_name),
+                        destination_address: formatDdtTitleCase(selectedClient?.address || prev.client_address),
+                        destination_city: formatCityForDdt(
+                          selectedClient?.city || prev.client_city || "",
+                          selectedClient?.province
+                        ),
                       }));
                       setShowDestDropdown(false);
                       setTimeout(() => {
@@ -632,11 +647,12 @@ export const DDTClienteCard: React.FC<DDTClienteCardProps> = ({
                       <div
                         key={d.id || dIdx}
                         onClick={() => {
+                          const formattedAddr = formatDdtTitleCase(addressValue);
                           setDdt((prev) => ({
                             ...prev,
-                            destination_name: selectedClient.business_name || prev.client_name || "",
-                            destination_address: addressValue,
-                            destination_city: "",
+                            destination_name: formatDdtUpperName(selectedClient.business_name || prev.client_name),
+                            destination_address: formattedAddr,
+                            destination_city: resolveDestinationCityForEntry(selectedClient, formattedAddr),
                           }));
                           setShowDestDropdown(false);
                           setTimeout(() => {

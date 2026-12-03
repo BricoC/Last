@@ -1,6 +1,6 @@
 import React, { useState, useRef, useEffect, useCallback } from "react";
 import { WindowItem, useWindowStore, SnapSlotType, requestWindowClose } from "@/shared/stores/useWindowStore";
-import { Minus, Square, Copy, X, Plus, Grid2X2, LayoutGrid, FileText, ShoppingCart, Tag, Calculator, Settings as SettingsIcon, Package, Users, Hash, ClipboardList, StickyNote } from "lucide-react";
+import { Minus, Square, Copy, X, Plus, Grid2X2, LayoutGrid, FileText, ShoppingCart, Tag, Calculator, Settings as SettingsIcon, Package, Users, Hash, ClipboardList, StickyNote, CheckCircle2, AlertTriangle } from "lucide-react";
 import { cn } from "@/shared/utils/cn";
 
 type ResizeDirection = "n" | "s" | "e" | "w" | "ne" | "nw" | "se" | "sw";
@@ -318,7 +318,7 @@ export const DesktopWindow: React.FC<DesktopWindowProps> = ({ window: win, rende
         onMouseDown={handleTitleMouseDown}
         onDoubleClick={handleTitleDoubleClick}
         className={cn(
-          "h-9 px-3 flex items-center justify-between border-b select-none cursor-default transition-colors",
+          "relative h-9 px-3 flex items-center justify-between border-b select-none cursor-default transition-colors",
           isFocused
             ? "bg-[var(--card)] border-[var(--border)] text-[var(--foreground)]"
             : "bg-[var(--background)] border-[var(--border)] text-[var(--muted-foreground)]"
@@ -382,6 +382,30 @@ export const DesktopWindow: React.FC<DesktopWindowProps> = ({ window: win, rende
             </div>
           )}
         </div>
+
+        {/* Toast / Infobox centrato nella barra superiore della finestra */}
+        {win.statusToast && (() => {
+          const isErrorOrWarning = /^(Errore|Attenzione|Impossibile)/i.test(win.statusToast.trim());
+          return (
+            <div
+              role="status"
+              title={win.statusToast}
+              className={cn(
+                "pointer-events-none absolute left-1/2 -translate-x-1/2 z-10 h-6 px-3 rounded-md border text-xs font-bold flex items-center gap-1.5 max-w-[46%] shadow-md animate-in fade-in zoom-in-95 duration-150",
+                isErrorOrWarning
+                  ? "bg-amber-500/20 border-amber-400 text-amber-100 ring-1 ring-amber-400/40"
+                  : "bg-emerald-500/25 border-emerald-400 text-emerald-100 ring-1 ring-emerald-400/50"
+              )}
+            >
+              {isErrorOrWarning ? (
+                <AlertTriangle className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+              ) : (
+                <CheckCircle2 className="w-3.5 h-3.5 text-emerald-300 shrink-0" />
+              )}
+              <span className="truncate">{win.statusToast}</span>
+            </div>
+          );
+        })()}
 
         {/* Pulsanti Finestra Windows */}
         <div className="flex items-center space-x-1">

@@ -64,6 +64,12 @@ img {
   border-color: var(--border);
 }
 
+input::placeholder,
+textarea::placeholder {
+  color: color-mix(in srgb, var(--muted-foreground) 40%, transparent);
+  font-style: italic;
+}
+
 /* Scrollbar personalizzata ultra-sottile e discreta (nessuna scrollbar nativa invasiva) */
 ::-webkit-scrollbar {
   width: 6px;

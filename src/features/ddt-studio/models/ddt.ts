@@ -58,6 +58,8 @@ export interface DdtDocument extends BaseEntity {
   weight_kg?: string;
   carrier?: string;
   pickup_date_time?: string;
+  driver_signature?: string;
+  recipient_signature?: string;
   internal_notes?: string;
   project_url?: string | null;
 

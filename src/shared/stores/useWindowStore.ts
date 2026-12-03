@@ -14,6 +14,7 @@ export interface WindowItem {
   isMinimized: boolean;
   isMaximized: boolean;
   closable: boolean;
+  statusToast?: string | null;
 }
 
 export type SnapSlotType =
@@ -165,6 +166,7 @@ interface WindowState {
     bounds: Partial<Pick<WindowItem, "x" | "y" | "width" | "height" | "isMaximized">>
   ) => void;
   updateWindowTitle: (id: string, title: string | null) => void;
+  setWindowToast: (id: string, message: string | null) => void;
 
   setDraggingWindowId: (id: string | null) => void;
   setSnapFlyoutVisible: (visible: boolean) => void;
@@ -357,6 +359,14 @@ export const useWindowStore = create<WindowState>((set, get) => ({
         if (nextTitle === w.title) return w;
         return { ...w, title: nextTitle };
       }),
+    }));
+  },
+
+  setWindowToast: (id, message) => {
+    set((state) => ({
+      windows: state.windows.map((w) =>
+        w.id === id ? { ...w, statusToast: message } : w
+      ),
     }));
   },
 

@@ -163,7 +163,7 @@ export const ClientFormPanel: React.FC<ClientFormPanelProps> = ({
   };
 
   const inputClass =
-    "h-9 w-full rounded-md border border-[var(--border)] bg-[var(--background)] px-3 text-xs text-[var(--foreground)] placeholder:text-[var(--muted-foreground)] focus:outline-none focus:ring-1 focus:ring-[var(--primary)]";
+    "h-9 w-full rounded-md border border-[var(--border)] bg-[var(--background)] px-3 text-xs text-[var(--foreground)] placeholder:text-[var(--muted-foreground)]/35 placeholder:italic focus:outline-none focus:ring-1 focus:ring-[var(--primary)]";
 
   return (
     <div
@@ -453,7 +453,7 @@ export const ClientFormPanel: React.FC<ClientFormPanelProps> = ({
                         type="text"
                         value={values.postal_code || ""}
                         onChange={(e) => change("postal_code", e.target.value)}
-                        placeholder="55012"
+                        placeholder="00000"
                         className={inputClass}
                       />
                     </div>
@@ -588,7 +588,7 @@ export const ClientFormPanel: React.FC<ClientFormPanelProps> = ({
                   value={values.notes || ""}
                   onChange={(e) => change("notes", e.target.value)}
                   placeholder="Inserisci eventuali accordi commerciali, istruzioni o note speciali per questo cliente..."
-                  className="w-full rounded-md border border-[var(--border)] bg-[var(--background)] p-3 text-xs text-[var(--foreground)] placeholder:text-[var(--muted-foreground)] focus:outline-none focus:ring-1 focus:ring-[var(--primary)]"
+                  className="w-full rounded-md border border-[var(--border)] bg-[var(--background)] p-3 text-xs text-[var(--foreground)] placeholder:text-[var(--muted-foreground)]/35 placeholder:italic focus:outline-none focus:ring-1 focus:ring-[var(--primary)]"
                 />
               </div>
             </div>

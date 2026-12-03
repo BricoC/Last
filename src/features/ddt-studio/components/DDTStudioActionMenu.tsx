@@ -11,7 +11,13 @@ interface DDTStudioActionMenuProps {
   onDeleteDdt: () => void;
 }
 
-export function DDTStudioActionMenu({ currentYear, documentId, onGenerateTest48, onDuplicateDdt, onDeleteDdt }: DDTStudioActionMenuProps) {
+export function DDTStudioActionMenu({
+  currentYear,
+  documentId,
+  onGenerateTest48,
+  onDuplicateDdt,
+  onDeleteDdt,
+}: DDTStudioActionMenuProps) {
   const [dropdownOpen, setDropdownOpen] = useState(false);
   const [isReportModalOpen, setIsReportModalOpen] = useState(false);
   const dropdownRef = useRef<HTMLDivElement>(null);

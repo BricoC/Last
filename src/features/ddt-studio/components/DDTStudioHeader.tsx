@@ -1,5 +1,5 @@
 import React, { useRef, useEffect } from "react";
-import { Plus, Save, Printer, FileText, PanelLeftClose, PanelLeft, CheckCircle2, AlertTriangle, Trash2, Sparkles } from "lucide-react";
+import { Plus, Save, Printer, FileText, PanelLeftClose, PanelLeft, CheckCircle2, AlertTriangle, Trash2, Sparkles, DoorOpen } from "lucide-react";
 import { DdtDocument } from "../models/ddt";
 import { cn } from "@/shared/utils/cn";
 import { useEasterEggStore } from "@/shared/easter-eggs/useEasterEggStore";
@@ -24,6 +24,8 @@ export interface DDTStudioHeaderProps {
   onGenerateTest48?: () => void;
   onDuplicateDdt: () => void;
   onDeleteDdt: () => void;
+  isAllaPorta?: boolean;
+  onToggleAllaPorta?: () => void;
   isSaving?: boolean;
   isExportingPdf?: boolean;
   isPrinting?: boolean;
@@ -57,12 +59,13 @@ export const DDTStudioHeader: React.FC<DDTStudioHeaderProps> = ({
   onGenerateTest48,
   onDuplicateDdt,
   onDeleteDdt,
+  isAllaPorta,
+  onToggleAllaPorta,
   isSaving = false,
   isExportingPdf = false,
   isPrinting = false,
   isDirty = true,
   hasContent = true,
-  toastMessage = null,
   numberingStatus = null,
   onOpenGapModal,
 }) => {
@@ -183,34 +186,32 @@ export const DDTStudioHeader: React.FC<DDTStudioHeaderProps> = ({
       </div>
 
       <DdtStudioViewSwitch activeView={activeView} onChange={setActiveView} />
-      {/* Spazio tra Editor/Foglio A4 e The One: Toast notifica salvataggio */}
-      <div className="flex-1 flex items-center justify-center px-3 min-w-0">
-        {toastMessage && (() => {
-          const isErrorOrWarning = /^(Errore|Attenzione|Impossibile)/i.test(toastMessage.trim());
-          return (
-            <div
-              role="status"
-              title={toastMessage}
-              className={cn(
-                "h-7 px-3 rounded-md border text-xs font-bold flex items-center gap-1.5 max-w-full shadow-md animate-in fade-in zoom-in-95 duration-150",
-                isErrorOrWarning
-                  ? "bg-amber-500/20 border-amber-400 text-amber-100 ring-1 ring-amber-400/40"
-                  : "bg-emerald-500/25 border-emerald-400 text-emerald-100 ring-1 ring-emerald-400/50"
-              )}
-            >
-              {isErrorOrWarning ? (
-                <AlertTriangle className="w-3.5 h-3.5 text-amber-300 shrink-0" />
-              ) : (
-                <CheckCircle2 className="w-3.5 h-3.5 text-emerald-300 shrink-0" />
-              )}
-              <span className="truncate">{toastMessage}</span>
-            </div>
-          );
-        })()}
-      </div>
+      <div className="flex-1 min-w-0" />
 
-      {/* Destra: Azioni The One, Salva, Draft, Stampa, Altro */}
+      {/* Destra: Azioni Alla porta, The One, Salva, Draft, Stampa, Altro */}
       <div className="flex items-center space-x-2">
+        {/* Pulsante ON/OFF "Alla porta" (solo icona, accanto a The One) */}
+        {onToggleAllaPorta && (
+          <button
+            type="button"
+            onClick={onToggleAllaPorta}
+            aria-pressed={Boolean(isAllaPorta)}
+            title={
+              isAllaPorta
+                ? "Alla porta: ATTIVO (clicca per rimuovere dalle firme)"
+                : "Alla porta: DISATTIVO (clicca per scrivere ALLA PORTA sulle firme)"
+            }
+            className={cn(
+              "h-7 w-7 rounded flex items-center justify-center border transition-colors select-none cursor-pointer",
+              isAllaPorta
+                ? "bg-sky-500/25 border-sky-400 text-sky-300 shadow-sm"
+                : "bg-sky-500/10 border-sky-500/20 text-sky-400/45 hover:text-sky-300/80 hover:bg-sky-500/15"
+            )}
+          >
+            <DoorOpen className="w-3.5 h-3.5" />
+          </button>
+        )}
+
         {/* The One (Emissione con progressivo + Stampa 3 copie immediata) */}
         <div
           onClick={handleTheOneContainerClick}

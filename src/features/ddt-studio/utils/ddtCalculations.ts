@@ -1,6 +1,6 @@
 import { parseDdtQuantity } from "./ddtQuantity";
 import { MonetaryValue, money, safeMoney, isPositivePrice } from "@/shared/domain/monetaryValue";
-import { collapseDuplicateProvinces } from "@/features/clients/utils/cityProvinceUtils";
+import { collapseDuplicateProvinces, formatDdtTitleCase, parseCityAndProvince } from "@/features/clients/utils/cityProvinceUtils";
 import { DdtItem, DdtTotals } from "../models/ddt";
 
 export const OPERATORI = ["Alessandro", "Nicola", "Samu"] as const;
@@ -25,6 +25,40 @@ export function getOperatorSymbol(op?: string): string {
   return op;
 }
 
+const ALLA_PORTA_STORAGE_KEY = "ddt_alla_porta_ids";
+
+function readAllaPortaIds(): Set<string> {
+  if (typeof localStorage === "undefined") return new Set();
+  try {
+    const raw = localStorage.getItem(ALLA_PORTA_STORAGE_KEY);
+    if (!raw) return new Set();
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? new Set(parsed.map(String)) : new Set();
+  } catch {
+    return new Set();
+  }
+}
+
+export function isDdtAllaPorta(ddtId?: string | null): boolean {
+  if (!ddtId) return false;
+  return readAllaPortaIds().has(String(ddtId));
+}
+
+export function setDdtAllaPorta(ddtId: string | null | undefined, enabled: boolean): void {
+  if (!ddtId || typeof localStorage === "undefined") return;
+  const ids = readAllaPortaIds();
+  if (enabled) {
+    ids.add(String(ddtId));
+  } else {
+    ids.delete(String(ddtId));
+  }
+  try {
+    localStorage.setItem(ALLA_PORTA_STORAGE_KEY, JSON.stringify(Array.from(ids)));
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
 export function toDateIT(iso?: string): string {
   if (!iso) return "";
   const parts = iso.split("-");
@@ -36,14 +70,26 @@ export function toDateIT(iso?: string): string {
 
 export function formatAddressOrCity(str?: string): string {
   if (!str) return "";
-  const s = collapseDuplicateProvinces(str);
-  if (s.includes("-")) {
-    const parts = s.split("-");
-    const main = parts[0].trim();
-    const prov = parts.slice(1).join("-").trim().toUpperCase();
-    return `${main} - ${prov}`;
+  const s = collapseDuplicateProvinces(str).trim();
+  if (!s) return "";
+
+  const isStreet = /^(via|viale|corso|piazza|p\.zza|strada|loc\.|localit[aà]|f\.sso|fosso|borgo|largo|vicolo|c\.so)\b/i.test(s);
+  if (!isStreet) {
+    // 1. Già in formato "Città - PR" o "Città (PR)"
+    const parsed = parseCityAndProvince(s, null);
+    if (parsed.city && parsed.province) {
+      return `${formatDdtTitleCase(parsed.city)} - ${parsed.province}`;
+    }
+    // 2. Provincia nuda in coda es. "TASSIGNANO LU" o "Capannori Lu"
+    const bareProvMatch = s.match(/^(.+?)\s+([A-Za-z]{2})$/);
+    if (bareProvMatch) {
+      const cityPart = bareProvMatch[1].trim();
+      const provPart = bareProvMatch[2].toUpperCase();
+      return `${formatDdtTitleCase(cityPart)} - ${provPart}`;
+    }
   }
-  return s;
+
+  return formatDdtTitleCase(s);
 }
 
 export interface DestinazioneDisplay {

@@ -6,9 +6,9 @@ import { makeEmptyDdt, makeEmptyItems, buildPaddedDdtItems } from "./ddtStudioDe
 import { ddtRepository } from "./services/ddtRepository";
 import { subscribeToOpenDdt } from "./services/ddtNavigation";
 import { ensureDdtBaseSnapshotFromLocal } from "./services/ddtSnapshotService";
-import { registerWindowCloseGuard, registerDirtyCheck } from "@/shared/stores/useWindowStore";
+import { registerWindowCloseGuard, registerDirtyCheck, useWindowStore } from "@/shared/stores/useWindowStore";
 import { UnsavedChangesModal } from "@/shared/components/ui/UnsavedChangesModal";
-import { calculateDdtTotals, isRowFilled } from "./utils/ddtCalculations";
+import { calculateDdtTotals, isDdtAllaPorta, isRowFilled, setDdtAllaPorta } from "./utils/ddtCalculations";
 import { DDTStudioHeader } from "./components/DDTStudioHeader";
 import { DDTStudioSidebar } from "./components/DDTStudioSidebar";
 import { DDTClienteCard } from "./components/DDTClienteCard";
@@ -197,11 +197,24 @@ export const DDTStudioPage: React.FC<{ windowId: string }> = ({ windowId }) => {
 
   // Toast feedback
   const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
 
   const showToast = useCallback((msg: string) => {
     setToastMessage(msg);
-    setTimeout(() => setToastMessage(null), 3000);
-  }, []);
+    if (windowId) {
+      useWindowStore.getState().setWindowToast(windowId, msg);
+    }
+    if (toastTimerRef.current !== null) {
+      window.clearTimeout(toastTimerRef.current);
+    }
+    toastTimerRef.current = window.setTimeout(() => {
+      setToastMessage(null);
+      if (windowId) {
+        useWindowStore.getState().setWindowToast(windowId, null);
+      }
+      toastTimerRef.current = null;
+    }, 3000);
+  }, [windowId]);
 
   // Caricamento lista DDT recenti da SQLite
   const loadRecentDdts = useCallback(async () => {
@@ -574,6 +587,35 @@ export const DDTStudioPage: React.FC<{ windowId: string }> = ({ windowId }) => {
 
   const totals = calculateDdtTotals(items);
 
+  const isAllaPorta = Boolean(
+    ddt.driver_signature === "Alla porta" ||
+      ddt.recipient_signature === "Alla porta" ||
+      (ddt.driver_signature === undefined && ddt.recipient_signature === undefined && isDdtAllaPorta(ddt.id))
+  );
+
+  useEffect(() => {
+    if (ddt.id && ddt.driver_signature === "Alla porta") {
+      setDdtAllaPorta(ddt.id, true);
+    }
+  }, [ddt.id, ddt.driver_signature]);
+
+  const handleToggleAllaPorta = () => {
+    const nextEnabled = !isAllaPorta;
+    if (ddt.id) {
+      setDdtAllaPorta(ddt.id, nextEnabled);
+    }
+    setDdt((prev) => ({
+      ...prev,
+      driver_signature: nextEnabled ? "Alla porta" : "",
+      recipient_signature: nextEnabled ? "Alla porta" : "",
+    }));
+    showToast(
+      nextEnabled
+        ? "Scritto 'Alla porta' su Firma conducente e Firma cessionario"
+        : "Rimossa dicitura 'Alla porta' dalle firme"
+    );
+  };
+
   return (
     <div
       className="flex flex-col h-full w-full bg-[#181a20] overflow-hidden"
@@ -643,6 +685,8 @@ export const DDTStudioPage: React.FC<{ windowId: string }> = ({ windowId }) => {
         onGenerateTest48={handleGenerateTest48}
         onDuplicateDdt={handleDuplicateDdt}
         onDeleteDdt={handleDeleteDdt}
+        isAllaPorta={isAllaPorta}
+        onToggleAllaPorta={handleToggleAllaPorta}
         isSaving={isSaving}
         isExportingPdf={isExportingPdf}
         isPrinting={isPrinting}

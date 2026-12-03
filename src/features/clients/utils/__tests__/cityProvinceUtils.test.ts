@@ -3,6 +3,8 @@ import {
   collapseDuplicateProvinces,
   formatCityForAnagrafica,
   formatCityForDdt,
+  formatDdtTitleCase,
+  formatDdtUpperName,
   formatLocalitaForSupabase,
   parseCityAndProvince,
 } from "../cityProvinceUtils";
@@ -43,11 +45,21 @@ describe("cityProvinceUtils", () => {
     });
   });
 
-  it("formatCityForDdt restituisce solo la città senza aggiungere (PROV)", () => {
-    expect(formatCityForDdt("LUNATA", "LU")).toBe("LUNATA");
-    expect(formatCityForDdt("LUNATA (LU) (LU) (LU)", null)).toBe("LUNATA");
-    expect(formatCityForDdt("TASSIGNANO LU (LU)", "LU")).toBe("TASSIGNANO");
-    expect(formatCityForDdt("CAPANNORI", "")).toBe("CAPANNORI");
+  it("formatCityForDdt formatta località in Title Case, provincia 'Città - PR' e CAP opzionale", () => {
+    expect(formatCityForDdt("LUNATA", "LU")).toBe("Lunata - LU");
+    expect(formatCityForDdt("LUNATA (LU) (LU) (LU)", null)).toBe("Lunata - LU");
+    expect(formatCityForDdt("TASSIGNANO LU (LU)", "LU")).toBe("Tassignano - LU");
+    expect(formatCityForDdt("CAPANNORI", "")).toBe("Capannori");
+    expect(formatCityForDdt("Lucca", "LU", "55012")).toBe("55012 Lucca - LU");
+    expect(formatCityForDdt("Lucca", "LU", "")).toBe("Lucca - LU");
+  });
+
+  it("formatDdtTitleCase e formatDdtUpperName formattano indirizzi, sigle e nomi cliente", () => {
+    expect(formatDdtUpperName("  cartiere carrara ")).toBe("CARTIERE CARRARA");
+    expect(formatDdtTitleCase("VIA CAV. LAV. MARIO CARRARA")).toBe("Via Cav. Lav. Mario Carrara");
+    expect(formatDdtTitleCase("VIA DI CARRAIA")).toBe("Via di Carraia");
+    expect(formatDdtTitleCase("CV7")).toBe("CV7");
+    expect(formatDdtTitleCase("via di carraia 218/a")).toBe("Via di Carraia 218/A");
   });
 
   it("formatCityForAnagrafica mostra al massimo una sola provincia tra parentesi", () => {
