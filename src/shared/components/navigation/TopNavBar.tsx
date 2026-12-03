@@ -7,19 +7,6 @@ import { useUserStore } from "@/shared/stores/useUserStore";
 import { useEasterEggStore } from "@/shared/easter-eggs/useEasterEggStore";
 import { isPageAllowedForUser, DEFAULT_TOPBAR_ORDER } from "@/shared/services/appUserService";
 import {
-  LayoutGrid,
-  ShoppingCart,
-  Tag,
-  Hash,
-  FileText,
-  ListChecks,
-  UserCheck,
-  Receipt,
-  FileSpreadsheet,
-  Calculator,
-  ClipboardList,
-  Users,
-  StickyNote,
   Settings as SettingsIcon,
   Layers,
   Minimize2,
@@ -32,7 +19,6 @@ import {
   Sparkles,
   RefreshCw,
   X,
-  Truck,
   Database,
 } from "lucide-react";
 import { cn } from "@/shared/utils/cn";
@@ -48,28 +34,209 @@ export interface NavModule {
   title: string;
   componentId: string;
   icon: React.ReactNode;
+  accentColor?: string;
 }
 
 export const ALL_TOPBAR_NAV_MODULES: NavModule[] = [
-  { id: "dashboard", title: "Dashboard", componentId: "dashboard", icon: <LayoutGrid className="w-3.5 h-3.5" /> },
-  { id: "ddt-studio", title: "DDT Studio", componentId: "ddt-studio", icon: <FileSpreadsheet className="w-3.5 h-3.5" /> },
-  { id: "orders", title: "Order Manager", componentId: "orders", icon: <ShoppingCart className="w-3.5 h-3.5" /> },
-  { id: "price-lists", title: "Listino Generale", componentId: "price-lists", icon: <Tag className="w-3.5 h-3.5" /> },
-  { id: "client-lists", title: "Listini Clienti", componentId: "client-lists", icon: <UserCheck className="w-3.5 h-3.5" /> },
-  { id: "quotes", title: "Preventivi", componentId: "quotes", icon: <Calculator className="w-3.5 h-3.5" /> },
-  { id: "offers", title: "Offerte", componentId: "offers", icon: <ClipboardList className="w-3.5 h-3.5" /> },
-  { id: "or-numbers", title: "OR Numbers", componentId: "or-numbers", icon: <Hash className="w-3.5 h-3.5" /> },
-  { id: "ddt-list", title: "DDT List", componentId: "ddt-list", icon: <FileText className="w-3.5 h-3.5" /> },
-  { id: "ddt-articles", title: "DDT Articoli", componentId: "ddt-articles", icon: <ListChecks className="w-3.5 h-3.5" /> },
-  { id: "invoices", title: "Fatture Elettroniche", componentId: "invoices", icon: <Receipt className="w-3.5 h-3.5" /> },
-  { id: "clients", title: "Clienti", componentId: "clients", icon: <Users className="w-3.5 h-3.5" /> },
-  { id: "supplier-price-lists", title: "Listini Fornitori", componentId: "supplier-price-lists", icon: <Truck className="w-3.5 h-3.5" /> },
-  { id: "notes", title: "Note", componentId: "notes", icon: <StickyNote className="w-3.5 h-3.5" /> },
+  {
+    id: "dashboard",
+    title: "Dashboard",
+    componentId: "dashboard",
+    accentColor: "#38bdf8",
+    icon: (
+      <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+        <rect x="3" y="3" width="8" height="8" rx="2" fill="#38bdf8" />
+        <rect x="13" y="3" width="8" height="8" rx="2" fill="#818cf8" />
+        <rect x="3" y="13" width="8" height="8" rx="2" fill="#34d399" />
+        <rect x="13" y="13" width="8" height="8" rx="2" fill="#fbbf24" />
+      </svg>
+    ),
+  },
+  {
+    id: "ddt-studio",
+    title: "DDT Studio",
+    componentId: "ddt-studio",
+    accentColor: "#10b981",
+    icon: (
+      <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+        <path d="M6 2h9l5 5v13a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2z" fill="#10b981" />
+        <path d="M15 2v5h5" fill="#6ee7b7" />
+        <rect x="7" y="11" width="10" height="2" rx="1" fill="#ecfdf5" />
+        <rect x="7" y="15" width="7" height="2" rx="1" fill="#ecfdf5" />
+      </svg>
+    ),
+  },
+  {
+    id: "orders",
+    title: "Order Manager",
+    componentId: "orders",
+    accentColor: "#f59e0b",
+    icon: (
+      <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+        <path d="M3 4h2l2.5 11h10l2-8H6.5" fill="#f59e0b" />
+        <circle cx="9" cy="19" r="2" fill="#fde68a" />
+        <circle cx="17" cy="19" r="2" fill="#fde68a" />
+      </svg>
+    ),
+  },
+  {
+    id: "price-lists",
+    title: "Listino Generale",
+    componentId: "price-lists",
+    accentColor: "#14b8a6",
+    icon: (
+      <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+        <path d="M12 2H3a1 1 0 0 0-1 1v9l9.5 9.5a2 2 0 0 0 2.8 0l7.2-7.2a2 2 0 0 0 0-2.8L12 2z" fill="#14b8a6" />
+        <circle cx="7.5" cy="7.5" r="1.8" fill="#fef08a" />
+      </svg>
+    ),
+  },
+  {
+    id: "client-lists",
+    title: "Listini Clienti",
+    componentId: "client-lists",
+    accentColor: "#3b82f6",
+    icon: (
+      <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+        <circle cx="10" cy="8" r="4" fill="#3b82f6" />
+        <path d="M3 20c0-3.5 3-6 7-6s7 2.5 7 6" fill="#60a5fa" />
+        <path d="M16 11l2 2 4-4" stroke="#34d399" strokeWidth="2.5" fill="none" strokeLinecap="round" />
+      </svg>
+    ),
+  },
+  {
+    id: "quotes",
+    title: "Preventivi",
+    componentId: "quotes",
+    accentColor: "#6366f1",
+    icon: (
+      <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+        <rect x="4" y="2" width="16" height="20" rx="3" fill="#6366f1" />
+        <rect x="7" y="5" width="10" height="4" rx="1" fill="#c7d2fe" />
+        <circle cx="8" cy="13" r="1.2" fill="#e0e7ff" />
+        <circle cx="12" cy="13" r="1.2" fill="#e0e7ff" />
+        <circle cx="16" cy="13" r="1.2" fill="#fbbf24" />
+        <circle cx="8" cy="17" r="1.2" fill="#e0e7ff" />
+        <circle cx="12" cy="17" r="1.2" fill="#e0e7ff" />
+        <circle cx="16" cy="17" r="1.2" fill="#fbbf24" />
+      </svg>
+    ),
+  },
+  {
+    id: "offers",
+    title: "Offerte",
+    componentId: "offers",
+    accentColor: "#a855f7",
+    icon: (
+      <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+        <rect x="5" y="4" width="14" height="17" rx="2" fill="#a855f7" />
+        <rect x="8" y="2" width="8" height="4" rx="1" fill="#e9d5ff" />
+        <rect x="8" y="10" width="8" height="2" rx="1" fill="#faf5ff" />
+        <rect x="8" y="14" width="6" height="2" rx="1" fill="#faf5ff" />
+      </svg>
+    ),
+  },
+  {
+    id: "or-numbers",
+    title: "OR Numbers",
+    componentId: "or-numbers",
+    accentColor: "#94a3b8",
+    icon: (
+      <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+        <rect x="3" y="3" width="18" height="18" rx="4" fill="#475569" />
+        <path d="M7 9h10M7 15h10M10 6l-1 12M15 6l-1 12" stroke="#e2e8f0" strokeWidth="2" strokeLinecap="round" />
+      </svg>
+    ),
+  },
+  {
+    id: "ddt-list",
+    title: "DDT List",
+    componentId: "ddt-list",
+    accentColor: "#22c55e",
+    icon: (
+      <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+        <rect x="4" y="3" width="16" height="18" rx="2" fill="#22c55e" />
+        <rect x="7" y="7" width="10" height="2" rx="1" fill="#dcfce7" />
+        <rect x="7" y="11" width="10" height="2" rx="1" fill="#dcfce7" />
+        <rect x="7" y="15" width="6" height="2" rx="1" fill="#dcfce7" />
+      </svg>
+    ),
+  },
+  {
+    id: "ddt-articles",
+    title: "DDT Articoli",
+    componentId: "ddt-articles",
+    accentColor: "#84cc16",
+    icon: (
+      <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+        <rect x="3" y="4" width="6" height="6" rx="1.5" fill="#84cc16" />
+        <rect x="3" y="14" width="6" height="6" rx="1.5" fill="#84cc16" />
+        <rect x="11" y="6" width="10" height="2.5" rx="1" fill="#d9f99d" />
+        <rect x="11" y="16" width="10" height="2.5" rx="1" fill="#d9f99d" />
+      </svg>
+    ),
+  },
+  {
+    id: "invoices",
+    title: "Fatture Elettroniche",
+    componentId: "invoices",
+    accentColor: "#f43f5e",
+    icon: (
+      <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+        <path d="M5 2h14v19l-2.5-1.5L14 21l-2-1.5L10 21l-2.5-1.5L5 21V2z" fill="#f43f5e" />
+        <text x="12" y="14.5" textAnchor="middle" fontSize="10" fontWeight="bold" fill="#fff1f2">€</text>
+      </svg>
+    ),
+  },
+  {
+    id: "clients",
+    title: "Clienti",
+    componentId: "clients",
+    accentColor: "#06b6d4",
+    icon: (
+      <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+        <circle cx="9" cy="8" r="3.5" fill="#06b6d4" />
+        <path d="M2.5 20c0-3.2 2.8-5.5 6.5-5.5s6.5 2.3 6.5 5.5" fill="#22d3ee" />
+        <circle cx="16.5" cy="9" r="2.8" fill="#0891b2" />
+        <path d="M15 20h6.5c0-2.5-1.8-4.5-4.5-4.8" fill="#67e8f9" />
+      </svg>
+    ),
+  },
+  {
+    id: "supplier-price-lists",
+    title: "Listini Fornitori",
+    componentId: "supplier-price-lists",
+    accentColor: "#f97316",
+    icon: (
+      <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+        <rect x="2" y="5" width="12" height="11" rx="2" fill="#f97316" />
+        <path d="M14 9h4.5l3 3.5V16H14V9z" fill="#fb923c" />
+        <circle cx="7" cy="17.5" r="2.2" fill="#fed7aa" />
+        <circle cx="17.5" cy="17.5" r="2.2" fill="#fed7aa" />
+      </svg>
+    ),
+  },
+  {
+    id: "notes",
+    title: "Note",
+    componentId: "notes",
+    accentColor: "#eab308",
+    icon: (
+      <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+        <path d="M4 3h16v13l-5 5H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1z" fill="#eab308" />
+        <path d="M15 21v-5h5l-5 5z" fill="#fef08a" />
+        <rect x="7" y="7" width="10" height="1.8" rx="0.9" fill="#fef9c3" />
+        <rect x="7" y="11" width="7" height="1.8" rx="0.9" fill="#fef9c3" />
+      </svg>
+    ),
+  },
 ];
 
 export const TopNavBar: React.FC = () => {
   const {
     openWindow,
+    focusWindow,
+    windows,
     activeWindowId,
     cascadeWindows,
     toggleShowDesktop,
@@ -492,14 +659,43 @@ export const TopNavBar: React.FC = () => {
         className="flex-1 min-w-0 flex items-center space-x-1 overflow-x-auto no-scrollbar py-1"
       >
           {visibleModules.map((mod) => {
-            const isActive = activeWindowId === mod.id;
+            const matchingWindows = windows.filter(
+              (w) => w.componentId === mod.componentId || w.id === mod.id
+            );
+            const isOpen = matchingWindows.length > 0;
+            const activeMatch = matchingWindows.find((w) => w.id === activeWindowId);
+            const isActive = Boolean(activeMatch);
+            const allMinimized = isOpen && matchingWindows.every((w) => w.isMinimized);
+            const accent = mod.accentColor ?? "var(--primary)";
             const isDragging = draggedModuleId === mod.id;
             const isOver = dragOverModuleId === mod.id;
 
+            const activateModule = () => {
+              if (mod.id === "dashboard") {
+                handleDashboardClick();
+              }
+              if (isActive && matchingWindows.length > 1) {
+                const idx = matchingWindows.findIndex((w) => w.id === activeMatch?.id);
+                const nextWin = matchingWindows[(idx + 1) % matchingWindows.length];
+                focusWindow(nextWin.id);
+                return;
+              }
+              if (isOpen && !matchingWindows.some((w) => w.id === mod.id)) {
+                focusWindow(matchingWindows[matchingWindows.length - 1].id);
+                return;
+              }
+              openWindow({
+                id: mod.id,
+                title: mod.title,
+                componentId: mod.componentId,
+              });
+            };
+
             return (
-              <button
+              <div
                 key={mod.id}
-                type="button"
+                role="button"
+                tabIndex={0}
                 draggable
                 onDragStart={(e) => handleDragStart(e, mod.id)}
                 onDragOver={(e) => handleDragOver(e, mod.id)}
@@ -509,31 +705,43 @@ export const TopNavBar: React.FC = () => {
                   setDraggedModuleId(null);
                   setDragOverModuleId(null);
                 }}
-                onClick={() => {
-                  if (mod.id === "dashboard") {
-                    handleDashboardClick();
+                onClick={activateModule}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" || e.key === " ") {
+                    e.preventDefault();
+                    activateModule();
                   }
-                  openWindow({
-                    id: mod.id,
-                    title: mod.title,
-                    componentId: mod.componentId,
-                  });
                 }}
-                title={`${mod.title} (Trascina per riordinare)`}
+                title={`${mod.title}${isOpen ? " (Aperto)" : ""} · Trascina per riordinare`}
+                style={isActive ? { borderColor: accent } : undefined}
                 className={cn(
-                  "h-7 px-2.5 rounded-md flex items-center space-x-1.5 text-xs font-medium transition-all whitespace-nowrap shrink-0 select-none cursor-pointer",
+                  "group relative h-7 px-2 rounded-md flex items-center space-x-1.5 text-xs font-medium transition-all whitespace-nowrap shrink-0 select-none cursor-pointer border",
                   isActive
-                    ? "bg-[var(--background)] text-[var(--foreground)] border border-[var(--primary)] shadow-sm font-semibold"
-                    : "bg-transparent text-[var(--muted-foreground)] hover:bg-[var(--background)] hover:text-[var(--foreground)]",
+                    ? "bg-[var(--background)] text-[var(--foreground)] shadow-sm font-semibold"
+                    : isOpen
+                    ? "bg-[var(--background)]/40 text-[var(--foreground)] border-transparent hover:bg-[var(--background)]"
+                    : "bg-transparent text-[var(--muted-foreground)] border-transparent hover:bg-[var(--background)] hover:text-[var(--foreground)]",
                   isDragging && "opacity-40 border-dashed border-[var(--primary)]",
                   isOver && "border-l-2 border-l-[var(--primary)] bg-[var(--primary)]/10 scale-105"
                 )}
               >
-                <span className={cn(isActive ? "text-[var(--primary)]" : "text-[var(--muted-foreground)]")}>
-                  {mod.icon}
-                </span>
+                {mod.icon}
                 <span>{mod.title}</span>
-              </button>
+                {matchingWindows.length > 1 && (
+                  <span className="px-1 rounded text-[10px] font-bold bg-[var(--primary)]/20 text-[var(--primary)]">
+                    {matchingWindows.length}
+                  </span>
+                )}
+                {isOpen && (
+                  <span
+                    className={cn(
+                      "absolute bottom-0 left-2 right-2 h-0.5 rounded-full transition-opacity",
+                      isActive ? "opacity-100" : allMinimized ? "opacity-35" : "opacity-75"
+                    )}
+                    style={{ backgroundColor: accent }}
+                  />
+                )}
+              </div>
             );
           })}
         </div>

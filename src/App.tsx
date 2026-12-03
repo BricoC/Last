@@ -1,7 +1,6 @@
 import { SUPABASE_SESSION_UPDATED, getSupabaseSessionEmail, restoreSupabaseSession } from "@/shared/services/supabaseSession";
 import { lazy, Suspense, useEffect, type ReactNode } from "react";
 import { TopNavBar } from "@/shared/components/navigation/TopNavBar";
-import { WindowTabBar } from "@/shared/components/navigation/WindowTabBar";
 import { DesktopWorkspace } from "@/shared/components/desktop/DesktopWorkspace";
 import { useThemeStore } from "@/shared/stores/useThemeStore";
 import { useUserStore } from "@/shared/stores/useUserStore";
@@ -388,13 +387,10 @@ export function App() {
 
   return (
     <div className="flex flex-col w-screen h-screen overflow-hidden bg-[var(--background)] text-[var(--foreground)]">
-      {/* 1. Barra Superiore Moduli di Navigazione Globale (esattamente come in foto) */}
+      {/* 1. Barra Superiore Unificata (Moduli + Indicatori Finestre Aperte) */}
       <TopNavBar />
 
-      {/* 2. Barra Schede Aperte con Frecce di Scorrimento (senza scrollbar native) */}
-      <WindowTabBar />
-
-      {/* 3. Area Desktop MDI con supporto Finestre Flottanti, Ridimensionabili e Massimizzabili */}
+      {/* 2. Area Desktop MDI con supporto Finestre Flottanti, Ridimensionabili e Massimizzabili */}
       <DesktopWorkspace renderContent={renderWindowContent} />
 
       {/* Blocco esplicito se la lettura utenti SQLite fallisce (nessun fallback ad Admin) */}

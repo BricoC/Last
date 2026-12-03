@@ -101,7 +101,7 @@ export async function runAllWindowCloseGuards(): Promise<boolean> {
 
 export function getSnapSlotBounds(slot: SnapSlotType): { x: number; y: number; width: number; height: number } {
   const desktopW = window.innerWidth;
-  const desktopH = window.innerHeight - 72;
+  const desktopH = window.innerHeight - 44;
 
   switch (slot) {
     case "maximize":
@@ -332,7 +332,7 @@ export const useWindowStore = create<WindowState>((set, get) => ({
       height: target.height || 620,
       zIndex: nextZIndex + 1,
       isMinimized: false,
-      isMaximized: false, // Inizia fluttuante per visualizzare comodamente entrambe le finestre
+      isMaximized: true,
       closable: true,
     };
 
@@ -437,7 +437,7 @@ export const useWindowStore = create<WindowState>((set, get) => ({
     if (activeList.length === 0) return;
 
     const desktopW = window.innerWidth;
-    const desktopH = window.innerHeight - 72;
+    const desktopH = window.innerHeight - 44;
     const halfW = Math.floor(desktopW / 2);
 
     set({
@@ -460,7 +460,7 @@ export const useWindowStore = create<WindowState>((set, get) => ({
     if (activeList.length === 0) return;
 
     const desktopW = window.innerWidth;
-    const desktopH = window.innerHeight - 72;
+    const desktopH = window.innerHeight - 44;
     const halfH = Math.floor(desktopH / 2);
 
     set({
@@ -483,7 +483,7 @@ export const useWindowStore = create<WindowState>((set, get) => ({
     if (activeList.length === 0) return;
 
     const desktopW = window.innerWidth;
-    const desktopH = window.innerHeight - 72;
+    const desktopH = window.innerHeight - 44;
     const halfW = Math.floor(desktopW / 2);
     const halfH = Math.floor(desktopH / 2);
 

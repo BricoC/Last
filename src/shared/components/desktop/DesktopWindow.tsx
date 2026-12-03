@@ -25,6 +25,7 @@ interface DesktopWindowProps {
 
 export const DesktopWindow: React.FC<DesktopWindowProps> = ({ window: win, renderContent }) => {
   const {
+    windows,
     activeWindowId,
     focusWindow,
     minimizeWindow,
@@ -36,6 +37,8 @@ export const DesktopWindow: React.FC<DesktopWindowProps> = ({ window: win, rende
     setHoveredSnapSlot,
     snapWindowToSlot,
   } = useWindowStore();
+
+  const siblingWindows = windows.filter((w) => w.componentId === win.componentId);
 
   const isFocused = activeWindowId === win.id;
   const [isDragging, setIsDragging] = useState(false);
@@ -321,9 +324,63 @@ export const DesktopWindow: React.FC<DesktopWindowProps> = ({ window: win, rende
             : "bg-[var(--background)] border-[var(--border)] text-[var(--muted-foreground)]"
         )}
       >
-        <div className="flex items-center space-x-2 truncate pointer-events-none">
-          {MODULE_ICONS[win.componentId] || <Package className="w-4 h-4 text-blue-400" />}
-          <span className="text-xs font-semibold tracking-wide truncate">{win.title}</span>
+        <div className="flex items-center space-x-2 min-w-0 flex-1 mr-2">
+          <div className="flex items-center space-x-2 shrink-0 pointer-events-none">
+            {MODULE_ICONS[win.componentId] || <Package className="w-4 h-4 text-blue-400" />}
+            {siblingWindows.length <= 1 && (
+              <span className="text-xs font-semibold tracking-wide truncate">{win.title}</span>
+            )}
+          </div>
+
+          {siblingWindows.length > 1 && (
+            <div
+              onDoubleClick={(e) => e.stopPropagation()}
+              className="flex items-center space-x-1 overflow-x-auto no-scrollbar min-w-0 py-0.5"
+            >
+              {siblingWindows.map((sib) => {
+                const isCurrentTab = sib.id === win.id;
+                return (
+                  <div
+                    key={sib.id}
+                    className={cn(
+                      "group h-6 px-2 rounded-md flex items-center space-x-1.5 text-xs border transition-colors shrink-0",
+                      isCurrentTab
+                        ? "bg-[var(--background)] text-[var(--foreground)] border-[var(--primary)] font-semibold shadow-sm"
+                        : sib.isMinimized
+                        ? "bg-[var(--background)]/30 text-[var(--muted-foreground)] opacity-70 border-[var(--border)] hover:opacity-100"
+                        : "bg-[var(--background)]/60 text-[var(--muted-foreground)] border-[var(--border)] hover:bg-[var(--background)] hover:text-[var(--foreground)]"
+                    )}
+                  >
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        focusWindow(sib.id);
+                      }}
+                      className="truncate max-w-[140px] cursor-pointer text-left"
+                      title={`Passa a ${sib.title}`}
+                    >
+                      {sib.title}
+                    </button>
+                    {sib.isMinimized && (
+                      <span className="w-1.5 h-1.5 rounded-full bg-amber-400 shrink-0" title="Ridotta a icona" />
+                    )}
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        void requestWindowClose(sib.id);
+                      }}
+                      className="p-0.5 rounded-full hover:bg-[var(--border)] text-[var(--muted-foreground)] hover:text-rose-400 transition-colors cursor-pointer"
+                      title={`Chiudi ${sib.title}`}
+                    >
+                      <X className="w-2.5 h-2.5" />
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          )}
         </div>
 
         {/* Pulsanti Finestra Windows */}
