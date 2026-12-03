@@ -54,7 +54,7 @@ export const DashboardMonthlyPerformanceCard: React.FC<
     const row = currentMonthRowRef.current;
     if (!container || !row) return;
 
-    const frameId = requestAnimationFrame(() => {
+    const ensureCurrentMonthVisible = () => {
       const containerRect = container.getBoundingClientRect();
       const rowRect = row.getBoundingClientRect();
       const footerHeight = tfootRef.current?.getBoundingClientRect().height ?? 0;
@@ -62,9 +62,25 @@ export const DashboardMonthlyPerformanceCard: React.FC<
       if (rowRect.bottom > visibleBottom) {
         container.scrollTop += rowRect.bottom - visibleBottom + 2;
       }
-    });
+    };
 
-    return () => cancelAnimationFrame(frameId);
+    const frameId = requestAnimationFrame(ensureCurrentMonthVisible);
+    let lastHeight = container.clientHeight;
+    const resizeObserver =
+      typeof ResizeObserver !== "undefined"
+        ? new ResizeObserver(() => {
+            if (container.clientHeight !== lastHeight) {
+              lastHeight = container.clientHeight;
+              ensureCurrentMonthVisible();
+            }
+          })
+        : null;
+    resizeObserver?.observe(container);
+
+    return () => {
+      cancelAnimationFrame(frameId);
+      resizeObserver?.disconnect();
+    };
   }, [loadingPerformance, performanceReport, performanceYear, currentYearNum, currentMonthNum]);
 
   return (
