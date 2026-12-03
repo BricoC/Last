@@ -136,7 +136,7 @@ describe("OrderSupabaseService - cleanId & Offline Queue", () => {
     await expect(service.processOfflineQueue()).resolves.toBe(1);
     expect(upsert).toHaveBeenCalledTimes(2);
     expect(remote.size).toBe(1);
-    expect(JSON.parse(localStorage.getItem(queueKey)!)).toEqual([]);
+    expect(service.getOfflineQueue()).toEqual([]);
   });
 
   it("accorpa edit offline e conserva un nuovo edit accodato durante l'invio", async () => {
@@ -145,7 +145,7 @@ describe("OrderSupabaseService - cleanId & Offline Queue", () => {
     online.onLine = false;
     await service.saveOrder(draft, true);
     await service.saveOrder({ ...draft, description: "Seconda versione" }, true);
-    const initial = JSON.parse(localStorage.getItem(queueKey)!);
+    const initial = service.getOfflineQueue();
     expect(initial).toHaveLength(1);
     expect(initial[0].payload.descrizione).toBe("SECONDA VERSIONE");
 
@@ -164,7 +164,7 @@ describe("OrderSupabaseService - cleanId & Offline Queue", () => {
     await expect(service.processOfflineQueue()).resolves.toBe(0);
     complete({ data: [{ id: initial[0].remoteId }], error: null });
     await expect(run).resolves.toBe(1);
-    expect(JSON.parse(localStorage.getItem(queueKey)!)).toMatchObject([
+    expect(service.getOfflineQueue()).toMatchObject([
       { targetId: initial[0].remoteId, action: "update", payload: { descrizione: "TERZA VERSIONE" } },
     ]);
     await expect(service.processOfflineQueue()).resolves.toBe(1);

@@ -283,8 +283,8 @@ export class NotesSyncService {
           for (const rem of remoteList) {
             if (activeProjectDeletions.some((entry) => entry.id === rem.local_id || entry.supabase_id === rem.id)) continue;
             const trashed = await db.select<{ id: string }[]>(
-              "SELECT id FROM note_deletions WHERE (id = $1 OR supabase_id = $2) AND project_url = $3 " +
-              "UNION ALL SELECT id FROM notes_trash WHERE (id = $1 OR supabase_id = $2) AND project_url = $3 LIMIT 1",
+              "SELECT id FROM note_deletions WHERE (id = $1 OR supabase_id = $2) AND (project_url = $3 OR project_url IS NULL) " +
+              "UNION ALL SELECT id FROM notes_trash WHERE (id = $1 OR supabase_id = $2) AND (project_url = $3 OR project_url IS NULL) LIMIT 1",
               [rem.local_id ?? null, rem.id, activeProjectUrl]
             );
             if (trashed.length) continue;
@@ -304,8 +304,8 @@ export class NotesSyncService {
                 `INSERT INTO notes (
                   id, supabase_id, title, content_html, content_text, is_pinned, is_archived, color, created_by, updated_by, created_at, updated_at, sync_status, project_url
                 ) SELECT $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, 'synced', $13
-                  WHERE NOT EXISTS (SELECT 1 FROM note_deletions WHERE (id = $1 OR supabase_id = $2) AND project_url = $13)
-                    AND NOT EXISTS (SELECT 1 FROM notes_trash WHERE (id = $1 OR supabase_id = $2) AND project_url = $13)
+                  WHERE NOT EXISTS (SELECT 1 FROM note_deletions WHERE (id = $1 OR supabase_id = $2) AND (project_url = $13 OR project_url IS NULL))
+                    AND NOT EXISTS (SELECT 1 FROM notes_trash WHERE (id = $1 OR supabase_id = $2) AND (project_url = $13 OR project_url IS NULL))
                   ON CONFLICT(id) DO NOTHING`,
                 [
                   newId,

@@ -53,6 +53,7 @@ export const OrderManagerPage: React.FC<OrderManagerPageProps> = () => {
   // Avvio Realtime WebSocket e monitoraggio connessione / coda offline
   useEffect(() => {
     void loadSuppliers();
+    void orderSupabaseService.hydrateOfflineQueue().then((q) => setQueueCount(q.length)).catch(() => {});
     const unsubscribeRealtime = orderSupabaseService.subscribeRealtime();
 
     const updateOnlineStatus = () => {

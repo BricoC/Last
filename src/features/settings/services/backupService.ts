@@ -232,7 +232,7 @@ export interface BackupPackage {
   selectedCategories: string[];
   tableCounts: Record<string, number>;
   tables: Record<string, any[]>;
-  orderQueue?: ReturnType<typeof readOrderQueueForBackup>;
+  orderQueue?: Awaited<ReturnType<typeof readOrderQueueForBackup>>;
 }
 
 export interface BackupFileInfo {
@@ -591,7 +591,7 @@ export async function executeFullDatabaseBackup(folderPath: string): Promise<{
     const stationSuffix = getBackupStationSuffix();
     const targetFile = `${folderPath.replace(/[\\/]$/, "")}\\Backup Completo ${ts}${stationSuffix}.db`;
 
-    const size = await invoke<number>("copy_database_file", { targetFilePath: targetFile, orderQueue: JSON.stringify(readOrderQueueForBackup()) });
+    const size = await invoke<number>("copy_database_file", { targetFilePath: targetFile, orderQueue: JSON.stringify(await readOrderQueueForBackup()) });
 
     // Pulizia FIFO: mantieni massimo 15 backup
     const deleted = await cleanOldBackups(folderPath, DEFAULT_MAX_HISTORY);
@@ -703,7 +703,7 @@ export async function executeModularBackup(
       selectedCategories: selectedCategoryIds,
       tableCounts,
       tables: exportedData,
-      ...(selectedCategoryIds.includes("orders") ? { orderQueue: readOrderQueueForBackup() } : {}),
+      ...(selectedCategoryIds.includes("orders") ? { orderQueue: await readOrderQueueForBackup() } : {}),
     };
 
     const ts = getBackupFileTimestamp();

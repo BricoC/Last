@@ -1,4 +1,8 @@
-import { ORDER_QUEUE_KEY } from "@/shared/data-layer/orderQueueBackup";
+import {
+  readLegacyLocalStorageOrderQueue,
+  readOrderQueueFromSqlite,
+  writeOrderQueueToSqlite,
+} from "@/shared/data-layer/orderQueueBackup";
 import { createSupabaseRealtimeSubscription } from "@/shared/services/supabaseRealtimeSubscription";
 import { applyLocalDatabaseBatch, type SqliteWrite } from "@/shared/data-layer/localDatabaseBatch";
 import { orderRepository } from "./orderRepository";
@@ -623,17 +627,57 @@ export class OrderSupabaseService {
   // CODA OFFLINE & RECUPERO AUTOMATICO
   // ==========================================
 
-  public getOfflineQueue(): OfflineQueueItem[] {
-    try {
-      const raw = localStorage.getItem(ORDER_QUEUE_KEY);
-      return raw ? JSON.parse(raw) : [];
-    } catch {
-      return [];
+  private queueCache: OfflineQueueItem[] | null = null;
+  private queueWriteChain: Promise<void> = Promise.resolve();
+  private ackedItemIds = new Set<string>();
+
+  public async hydrateOfflineQueue(): Promise<OfflineQueueItem[]> {
+    await this.queueWriteChain;
+    if (this.queueCache === null) {
+      const db = await getDatabase();
+      const items = await readOrderQueueFromSqlite(db);
+      this.queueCache = items
+        .filter((entry) => !this.ackedItemIds.has(entry.id))
+        .map((entry) => ({ ...entry }));
+    } else {
+      const legacy = readLegacyLocalStorageOrderQueue();
+      if (legacy.length > 0) {
+        const ids = new Set(this.queueCache.map((entry) => entry.id));
+        const added = legacy.filter((entry) => !ids.has(entry.id) && !this.ackedItemIds.has(entry.id));
+        if (added.length > 0) {
+          this.saveOfflineQueue([...this.queueCache, ...added]);
+          await this.queueWriteChain;
+        }
+      }
     }
+    return this.getOfflineQueue();
+  }
+
+  public getOfflineQueue(): OfflineQueueItem[] {
+    const legacy = readLegacyLocalStorageOrderQueue().filter(
+      (entry) => !this.ackedItemIds.has(entry.id)
+    );
+    if (this.queueCache === null) {
+      return legacy;
+    }
+    if (legacy.length === 0) {
+      return this.queueCache.map((entry) => ({ ...entry }));
+    }
+    const ids = new Set(this.queueCache.map((entry) => entry.id));
+    return [...this.queueCache, ...legacy.filter((entry) => !ids.has(entry.id))].map((entry) => ({ ...entry }));
   }
 
   private saveOfflineQueue(queue: OfflineQueueItem[]): void {
-    localStorage.setItem(ORDER_QUEUE_KEY, JSON.stringify(queue));
+    const snapshot = queue.map((entry) => ({ ...entry }));
+    this.queueCache = snapshot;
+    this.queueWriteChain = this.queueWriteChain
+      .then(async () => {
+        const db = await getDatabase();
+        await writeOrderQueueToSqlite(db, snapshot);
+      })
+      .catch((err) => {
+        console.warn("[OrderSupabaseService] Errore persistenza coda ordini su SQLite:", err);
+      });
   }
 
   private enqueueOffline(item: OfflineQueueItem): void {
@@ -662,6 +706,7 @@ export class OrderSupabaseService {
 
   private acknowledgeOfflineItem(item: OfflineQueueItem, remoteId?: string): void {
     this.mutationGeneration++;
+    this.ackedItemIds.add(item.id);
     const queue = this.getOfflineQueue().filter((entry) => entry.id !== item.id);
     if (remoteId) {
       const supplier = item.action.endsWith("supplier");
@@ -693,6 +738,7 @@ export class OrderSupabaseService {
       this.queueRerunRequested = true;
       return 0;
     }
+    await this.hydrateOfflineQueue();
     const initialQueue = this.getOfflineQueue();
     if (initialQueue.length === 0) {
       this.lastQueueFailure = null;
@@ -843,6 +889,7 @@ export class OrderSupabaseService {
       }
     } finally {
       this.processingItemId = undefined;
+      await this.queueWriteChain;
     }
     if (failedTargets.size > 0) {
       this.lastQueueFailure = `${failedTargets.size} operazioni ordini non confermate su Supabase`;

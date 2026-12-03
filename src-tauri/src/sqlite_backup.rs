@@ -216,6 +216,7 @@ impl StagedSnapshot {
             "pending_cloud_operations",
             "note_deletions",
             "order_queue_restore",
+            "order_offline_queue",
         ] {
             let exists: Option<i64> = sqlx::query_scalar(
                 "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = $1 LIMIT 1",
@@ -229,6 +230,7 @@ impl StagedSnapshot {
                     "pending_cloud_operations" => "DELETE FROM pending_cloud_operations",
                     "note_deletions" => "DELETE FROM note_deletions",
                     "order_queue_restore" => "DELETE FROM order_queue_restore",
+                    "order_offline_queue" => "DELETE FROM order_offline_queue",
                     _ => continue,
                 };
                 sqlx::query(delete_sql)
@@ -550,6 +552,38 @@ mod tests {
             reader.close().await.unwrap();
             checkpoint(&mut writer).await.unwrap();
             writer.close().await.unwrap();
+        });
+    }
+
+    #[test]
+    fn clear_offline_queues_clears_order_offline_queue() {
+        tauri::async_runtime::block_on(async {
+            let fixture = StagedSnapshot::new(
+                &std::env::temp_dir().join("last-clear-order-queue-test.db"),
+            )
+            .unwrap();
+            let options = SqliteConnectOptions::new()
+                .filename(&fixture.path)
+                .create_if_missing(true);
+            let mut conn = SqliteConnection::connect_with(&options).await.unwrap();
+            sqlx::raw_sql(
+                "CREATE TABLE order_offline_queue(sequence INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT UNIQUE NOT NULL, item_json TEXT NOT NULL);
+                 INSERT INTO order_offline_queue(id, item_json) VALUES ('q1', '{\"id\":\"q1\"}');",
+            )
+            .execute(&mut conn)
+            .await
+            .unwrap();
+            conn.close().await.unwrap();
+
+            fixture.clear_offline_queues().await.unwrap();
+
+            let mut verify = open_database(&fixture.path, true).await.unwrap();
+            let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM order_offline_queue")
+                .fetch_one(&mut verify)
+                .await
+                .unwrap();
+            verify.close().await.unwrap();
+            assert_eq!(count, 0);
         });
     }
 }

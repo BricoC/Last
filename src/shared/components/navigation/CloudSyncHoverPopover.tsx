@@ -45,9 +45,11 @@ export const CloudSyncHoverPopover: React.FC<CloudSyncHoverPopoverProps> = ({
     localLastSyncDate,
     localLastSyncSummary,
     localLatestDdt,
+    localRecentChanges = [],
     remoteLatestDate,
     remoteLatestSummary,
     remoteLatestDdt,
+    remoteRecentChanges = [],
     hasPendingRemoteChanges,
     hasPendingLocalChanges,
     alignmentMessage,
@@ -61,7 +63,7 @@ export const CloudSyncHoverPopover: React.FC<CloudSyncHoverPopoverProps> = ({
 
   return (
     <div
-      className="absolute right-0 top-9 z-50 w-[420px] p-4 bg-slate-900/95 backdrop-blur-md border border-slate-700/80 shadow-2xl rounded-xl text-slate-100 text-xs animate-in fade-in zoom-in-95 duration-150 select-none cursor-default"
+      className="absolute right-0 top-9 z-50 w-[440px] p-4 bg-slate-900/95 backdrop-blur-md border border-slate-700/80 shadow-2xl rounded-xl text-slate-100 text-xs animate-in fade-in zoom-in-95 duration-150 select-none cursor-default"
       onClick={(e) => e.stopPropagation()}
     >
       {/* Intestazione Popover */}
@@ -140,6 +142,28 @@ export const CloudSyncHoverPopover: React.FC<CloudSyncHoverPopoverProps> = ({
               Esito: {localLastSyncSummary}
             </div>
           )}
+          {localRecentChanges.length > 0 && (
+            <div className="mt-2 pt-2 border-t border-slate-800/80">
+              <div className="text-[10px] font-semibold uppercase tracking-wide text-slate-400 mb-1">
+                Ultime 5 modifiche locali
+              </div>
+              <div className="space-y-1">
+                {localRecentChanges.map((item, idx) => (
+                  <div key={`${item.area}-${idx}-${item.timestamp}`} className="flex items-center justify-between gap-2 text-[11px]">
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      <span className="px-1.5 py-0.5 rounded bg-sky-500/15 text-sky-300 text-[9px] font-semibold shrink-0">
+                        {item.area}
+                      </span>
+                      <span className="text-slate-300 truncate">{item.label}</span>
+                    </div>
+                    <span className="text-[10px] text-slate-400 font-mono shrink-0">
+                      {formatSyncTimestamp(item.timestamp)}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
         </div>
 
         {/* Scheda 2: Ultima Modifica sul Cloud Supabase (Remoto) */}
@@ -174,6 +198,28 @@ export const CloudSyncHoverPopover: React.FC<CloudSyncHoverPopoverProps> = ({
           {remoteLatestSummary && (
             <div className="text-[10px] text-slate-400 mt-0.5 truncate">
               Attività: {remoteLatestSummary}
+            </div>
+          )}
+          {remoteRecentChanges.length > 0 && (
+            <div className="mt-2 pt-2 border-t border-slate-800/80">
+              <div className="text-[10px] font-semibold uppercase tracking-wide text-slate-400 mb-1">
+                Ultime 5 modifiche su Supabase
+              </div>
+              <div className="space-y-1">
+                {remoteRecentChanges.map((item, idx) => (
+                  <div key={`${item.area}-${idx}-${item.timestamp}`} className="flex items-center justify-between gap-2 text-[11px]">
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      <span className="px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-300 text-[9px] font-semibold shrink-0">
+                        {item.area}
+                      </span>
+                      <span className="text-slate-300 truncate">{item.label}</span>
+                    </div>
+                    <span className="text-[10px] text-slate-400 font-mono shrink-0">
+                      {formatSyncTimestamp(item.timestamp)}
+                    </span>
+                  </div>
+                ))}
+              </div>
             </div>
           )}
         </div>

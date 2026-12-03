@@ -4,6 +4,12 @@ import { invoke } from "@tauri-apps/api/core";
 import { getDatabase } from "@/shared/data-layer/database";
 import type { IncrementalSyncResult } from "@/features/ddt-studio/services/ddtIncrementalSyncService";
 
+export interface RecentActivityItem {
+  area: string;
+  label: string;
+  timestamp: string;
+}
+
 export interface CloudSyncStatusInfo {
   isConfigured: boolean;
   isChecking: boolean;
@@ -23,6 +29,7 @@ export interface CloudSyncStatusInfo {
     description: string;
     updatedAt: string | null;
   } | null;
+  localRecentChanges?: RecentActivityItem[];
 
   // Stato Remoto (Effettivo aggiornamento su Supabase)
   remoteLatestDate: Date | null;
@@ -39,6 +46,7 @@ export interface CloudSyncStatusInfo {
     description: string;
     updatedAt: string | null;
   } | null;
+  remoteRecentChanges?: RecentActivityItem[];
 
   // Confronto Allineamento
   hasPendingRemoteChanges: boolean;
@@ -134,6 +142,7 @@ class CloudSyncStatusService {
 
     let localLatestDdt: CloudSyncStatusInfo["localLatestDdt"] = null;
     let localLatestListino: CloudSyncStatusInfo["localLatestListino"] = null;
+    let localRecentChanges: RecentActivityItem[] = [];
     let hasPendingLocalChanges = false;
     let pendingLocalLabels: string[] = [];
     let localError: string | null = null;
@@ -217,6 +226,41 @@ class CloudSyncStatusService {
         if (pending.queue) pendingLocalLabels.push("Operazioni in coda");
       }
       hasPendingLocalChanges = pendingLocalLabels.length > 0;
+      try {
+        const recentRows = await db.select<RecentActivityItem[]>(
+          `SELECT area, label, timestamp FROM (
+             SELECT 'DDT' AS area, 'DDT n. ' || doc_number || ' (' || year || ')' AS label, COALESCE(updated_at, created_at) AS timestamp
+               FROM ddt_documents WHERE deleted_at IS NULL AND doc_number IS NOT NULL
+             UNION ALL
+             SELECT 'Preventivi' AS area, 'Preventivo ' || COALESCE(CAST(quote_number AS TEXT), id) AS label, updated_at AS timestamp
+               FROM quotes WHERE deleted_at IS NULL
+             UNION ALL
+             SELECT 'Ordini' AS area, COALESCE(NULLIF(description, ''), NULLIF(supplier_name, ''), 'Ordine') AS label, updated_at AS timestamp
+               FROM orders WHERE is_deleted = 0
+             UNION ALL
+             SELECT 'Note' AS area, COALESCE(NULLIF(title, ''), 'Nota') AS label, updated_at AS timestamp
+               FROM notes
+             UNION ALL
+             SELECT 'Offerte' AS area, COALESCE(NULLIF(requester, ''), 'Offerta') AS label, updated_at AS timestamp
+               FROM offers
+             UNION ALL
+             SELECT 'Clienti' AS area, name AS label, updated_at AS timestamp
+               FROM clients
+             UNION ALL
+             SELECT 'Listino Gen.' AS area, COALESCE(NULLIF(codice_articolo, ''), descrizione) AS label, updated_at AS timestamp
+               FROM listino_generale WHERE updated_at IS NOT NULL AND updated_at != ''
+             UNION ALL
+             SELECT 'Listino Clienti' AS area, COALESCE(NULLIF(codice_articolo, ''), descrizione) AS label, updated_at AS timestamp
+               FROM listini_clienti WHERE updated_at IS NOT NULL AND updated_at != ''
+           )
+           WHERE timestamp IS NOT NULL AND timestamp != ''
+           ORDER BY timestamp DESC
+           LIMIT 5`
+        );
+        localRecentChanges = (recentRows || []).filter((r) => Boolean(r?.timestamp));
+      } catch {
+        // Fallback silenzioso su DB parziali o mock di test
+      }
     } catch (err) {
       console.warn("[CloudSyncStatus] Errore lettura dati locali SQLite:", err);
       localError = "Verifica dei dati locali incompleta";
@@ -247,6 +291,7 @@ class CloudSyncStatusService {
 
     let remoteLatestDdt: CloudSyncStatusInfo["remoteLatestDdt"] = null;
     let remoteLatestListino: CloudSyncStatusInfo["remoteLatestListino"] = null;
+    let remoteRecentChanges: RecentActivityItem[] = [];
     let remoteLatestDate: Date | null = null;
     let remoteLatestSummary: string | null = null;
     let remoteError: string | null = null;
@@ -306,6 +351,92 @@ class CloudSyncStatusService {
         }
         registerActivity(row.updated_at, table === "listini_clienti" ? "Listini Clienti" : "Listino Generale");
       }
+
+      const recentFeeds: Array<{
+        area: string;
+        path: string;
+        mapRow: (row: Record<string, any>) => RecentActivityItem | null;
+      }> = [
+        {
+          area: "DDT",
+          path: "ddt?select=anno,numero,cliente,ultima_modifica,created_at&order=ultima_modifica.desc.nullslast,created_at.desc&limit=5",
+          mapRow: (r) => {
+            const ts = r.ultima_modifica || r.created_at;
+            return ts ? { area: "DDT", label: `DDT n. ${r.numero} (${r.anno})${r.cliente ? ` — ${r.cliente}` : ""}`, timestamp: ts } : null;
+          },
+        },
+        {
+          area: "Preventivi",
+          path: "preventivi?select=numero,quote_number,anno,cliente,updated_at,created_at&order=updated_at.desc.nullslast,created_at.desc&limit=5",
+          mapRow: (r) => {
+            const ts = r.updated_at || r.created_at;
+            const num = r.quote_number ?? r.numero ?? "";
+            return ts ? { area: "Preventivi", label: `Preventivo ${num}${r.cliente ? ` — ${r.cliente}` : ""}`.trim(), timestamp: ts } : null;
+          },
+        },
+        {
+          area: "Ordini",
+          path: "ordini?select=descrizione,fornitore,ultima_modifica,created_at&order=ultima_modifica.desc.nullslast,created_at.desc&limit=5",
+          mapRow: (r) => {
+            const ts = r.ultima_modifica || r.created_at;
+            return ts ? { area: "Ordini", label: r.descrizione || r.fornitore || "Ordine", timestamp: ts } : null;
+          },
+        },
+        {
+          area: "Note",
+          path: "note?select=title,updated_at,created_at&order=updated_at.desc.nullslast,created_at.desc&limit=5",
+          mapRow: (r) => {
+            const ts = r.updated_at || r.created_at;
+            return ts ? { area: "Note", label: r.title || "Nota", timestamp: ts } : null;
+          },
+        },
+        {
+          area: "Offerte",
+          path: "offerte?select=requester,updated_at,created_at&order=updated_at.desc.nullslast,created_at.desc&limit=5",
+          mapRow: (r) => {
+            const ts = r.updated_at || r.created_at;
+            return ts ? { area: "Offerte", label: r.requester || "Offerta", timestamp: ts } : null;
+          },
+        },
+        {
+          area: "Clienti",
+          path: "clienti?select=cliente,updated_at,created_at&order=updated_at.desc.nullslast,created_at.desc&limit=5",
+          mapRow: (r) => {
+            const ts = r.updated_at || r.created_at;
+            return ts ? { area: "Clienti", label: r.cliente || "Cliente", timestamp: ts } : null;
+          },
+        },
+        {
+          area: "Listino Gen.",
+          path: "listino_generale?select=codice_articolo,descrizione,updated_at&order=updated_at.desc.nullslast&limit=5",
+          mapRow: (r) => (r.updated_at ? { area: "Listino Gen.", label: r.codice_articolo || r.descrizione || "Articolo", timestamp: r.updated_at } : null),
+        },
+        {
+          area: "Listino Clienti",
+          path: "listini_clienti?select=codice_articolo,descrizione,updated_at&order=updated_at.desc.nullslast&limit=5",
+          mapRow: (r) => (r.updated_at ? { area: "Listino Clienti", label: r.codice_articolo || r.descrizione || "Articolo", timestamp: r.updated_at } : null),
+        },
+      ];
+      const feedResults = await Promise.allSettled(
+        recentFeeds.map(async (feed) => {
+          const res = await supabaseFetch(`${projectUrl}/rest/v1/${feed.path}`, { headers });
+          if (!res.ok) return [] as RecentActivityItem[];
+          const rows = await res.json();
+          if (!Array.isArray(rows)) return [] as RecentActivityItem[];
+          return rows.map(feed.mapRow).filter((x): x is RecentActivityItem => Boolean(x));
+        })
+      );
+      const collected: RecentActivityItem[] = [];
+      for (const res of feedResults) {
+        if (res.status === "fulfilled") {
+          for (const item of res.value) {
+            collected.push(item);
+            registerActivity(item.timestamp, `${item.area}: ${item.label}`);
+          }
+        }
+      }
+      collected.sort((a, b) => Date.parse(b.timestamp) - Date.parse(a.timestamp));
+      remoteRecentChanges = collected.slice(0, 5);
     } catch (error) {
       remoteError = error instanceof Error ? error.message : String(error);
     }
@@ -327,10 +458,12 @@ class CloudSyncStatusService {
       localLastSyncSummary,
       localLatestDdt,
       localLatestListino,
+      localRecentChanges,
       remoteLatestDate,
       remoteLatestSummary,
       remoteLatestDdt,
       remoteLatestListino,
+      remoteRecentChanges,
       hasPendingRemoteChanges,
       alignmentMessage,
     };

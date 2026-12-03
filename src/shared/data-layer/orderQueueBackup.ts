@@ -1,5 +1,6 @@
 import type Database from "@tauri-apps/plugin-sql";
 import type { OfflineQueueItem } from "@/features/orders/services/orderSupabaseService";
+import { getDatabase } from "./database";
 
 export const ORDER_QUEUE_KEY = "last_order_offline_queue";
 
@@ -11,19 +12,95 @@ export function parseOrderQueue(value: unknown): OfflineQueueItem[] {
   return value;
 }
 
-export function readOrderQueueForBackup(): OfflineQueueItem[] {
-  return parseOrderQueue(JSON.parse(localStorage.getItem(ORDER_QUEUE_KEY) ?? "[]"));
+export function readLegacyLocalStorageOrderQueue(): OfflineQueueItem[] {
+  if (typeof localStorage === "undefined" || typeof localStorage.getItem !== "function") {
+    return [];
+  }
+  const raw = localStorage.getItem(ORDER_QUEUE_KEY);
+  if (!raw) return [];
+  try {
+    return parseOrderQueue(JSON.parse(raw));
+  } catch {
+    return [];
+  }
+}
+
+function clearLegacyLocalStorageOrderQueue(): void {
+  if (typeof localStorage !== "undefined" && typeof localStorage.removeItem === "function") {
+    localStorage.removeItem(ORDER_QUEUE_KEY);
+  }
+}
+
+export async function writeOrderQueueToSqlite(db: Database, queue: OfflineQueueItem[]): Promise<void> {
+  try {
+    await db.execute("DELETE FROM order_offline_queue");
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    if (!msg.includes("no such table")) throw err;
+    await db.execute(`CREATE TABLE IF NOT EXISTS order_offline_queue (
+      sequence INTEGER PRIMARY KEY AUTOINCREMENT,
+      id TEXT UNIQUE NOT NULL,
+      item_json TEXT NOT NULL
+    )`);
+    await db.execute("DELETE FROM order_offline_queue");
+  }
+  for (const item of queue) {
+    await db.execute(
+      "INSERT INTO order_offline_queue (id, item_json) VALUES ($1, $2)",
+      [item.id, JSON.stringify(item)]
+    );
+  }
+  clearLegacyLocalStorageOrderQueue();
+}
+
+export async function readOrderQueueFromSqlite(db: Database): Promise<OfflineQueueItem[]> {
+  let rows: { item_json: string }[];
+  try {
+    rows = await db.select<{ item_json: string }[]>(
+      "SELECT item_json FROM order_offline_queue ORDER BY sequence ASC"
+    );
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    if (msg.includes("no such table")) {
+      return readLegacyLocalStorageOrderQueue();
+    }
+    throw err;
+  }
+
+  const sqliteItems = parseOrderQueue(
+    rows
+      .filter((row) => typeof row?.item_json === "string")
+      .map((row) => JSON.parse(row.item_json))
+  );
+  const legacyItems = readLegacyLocalStorageOrderQueue();
+  if (legacyItems.length > 0) {
+    const ids = new Set(sqliteItems.map((item) => item.id));
+    const merged = [...sqliteItems, ...legacyItems.filter((item) => !ids.has(item.id))];
+    try {
+      await writeOrderQueueToSqlite(db, merged);
+    } catch {
+      // Non-fatal in read-only or mocked DB contexts
+    }
+    return merged;
+  }
+  return sqliteItems;
+}
+
+export async function readOrderQueueForBackup(db?: Database): Promise<OfflineQueueItem[]> {
+  const targetDb = db ?? await getDatabase();
+  return readOrderQueueFromSqlite(targetDb);
 }
 
 // This table is populated only by a restore or inside a physical backup snapshot.
 export async function consumeRestoredOrderQueue(db: Database): Promise<void> {
   const [row] = await db.select<{ payload: string; merge_queue: number }[]>(
-    "SELECT payload, merge_queue FROM order_queue_restore WHERE id=1");
+    "SELECT payload, merge_queue FROM order_queue_restore WHERE id=1"
+  );
   if (!row) return;
   const imported = parseOrderQueue(JSON.parse(row.payload));
-  const current = row.merge_queue ? readOrderQueueForBackup() : [];
+  const current = row.merge_queue ? await readOrderQueueFromSqlite(db) : [];
   const ids = new Set(current.map(item => item.id));
   const combined = [...current, ...imported.filter(item => !ids.has(item.id))];
-  localStorage.setItem(ORDER_QUEUE_KEY, JSON.stringify(combined));
+  await writeOrderQueueToSqlite(db, combined);
   await db.execute("DELETE FROM order_queue_restore WHERE id=1 AND payload=$1 AND merge_queue=$2", [row.payload, row.merge_queue]);
 }

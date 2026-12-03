@@ -621,6 +621,17 @@ const MIGRATIONS: Migration[] = [
     name: "allow_any_quote_item_vat_rate_0_100",
     up: migrateQuoteFlexibleVatV47,
   },
+  {
+    version: 48,
+    name: "order_offline_queue_table",
+    up: async (db) => {
+      await db.execute(`CREATE TABLE IF NOT EXISTS order_offline_queue (
+        sequence INTEGER PRIMARY KEY AUTOINCREMENT,
+        id TEXT UNIQUE NOT NULL,
+        item_json TEXT NOT NULL
+      )`);
+    },
+  },
 ];
 
 const BUSY_RETRY_DELAYS_MS = [150, 300, 600, 1200, 2000];

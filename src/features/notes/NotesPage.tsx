@@ -349,12 +349,26 @@ export const NotesPage: React.FC<NotesPageProps> = ({ windowId }) => {
   // Sposta nota nel Cestino (senza popup di conferma)
   const handleDeleteNote = async (id: string) => {
     try {
-      if (activeNoteIdRef.current === id && !await flushPendingDraft()) return;
+      if (activeNoteIdRef.current === id) {
+        if (saveTimeoutRef.current) {
+          clearTimeout(saveTimeoutRef.current);
+          saveTimeoutRef.current = null;
+        }
+        pending.current = null;
+        if (saving.current) {
+          await saving.current.catch(() => false);
+        }
+      }
       await notesRepository.moveToTrash(id, currentUser);
-      const remaining = notes.filter((n) => n.id !== id);
-      setNotes(remaining);
-      if (activeNoteId === id) {
-        handleCreateNewNote();
+      setNotes((prev) => prev.filter((n) => n.id !== id));
+      if (activeNoteIdRef.current === id || activeNoteId === id) {
+        activeNoteIdRef.current = null;
+        setActiveNoteId(null);
+        setTitle("");
+        if (editorRef.current) {
+          editorRef.current.innerHTML = "";
+        }
+        setSaveStatus("saved");
       }
       void loadTrashCount();
       void notesSyncService.sync();

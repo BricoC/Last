@@ -140,7 +140,7 @@ export class NotesRepository {
     const activeProjectUrl = await resolveActiveSupabaseProjectUrl();
     await applyLocalDatabaseBatch([
       {
-        sql: `INSERT INTO notes_trash (
+        sql: `INSERT OR REPLACE INTO notes_trash (
           id, supabase_id, title, content_html, content_text, is_pinned, is_archived, color,
           created_by, updated_by, created_at, updated_at, deleted_at, deleted_by, project_url
         ) SELECT id, supabase_id, title, content_html, content_text, is_pinned, is_archived, color,
