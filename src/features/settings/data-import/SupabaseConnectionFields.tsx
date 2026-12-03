@@ -33,6 +33,7 @@ const PUBLIC_TABLES = [
   "listino_generale_cestino",
   "listini_clienti",
   "listini_clienti_cestino",
+  "listini_eliminazioni",
   "preventivi",
   "preventivi_cestino",
   "preventivi_sequenza",
@@ -51,7 +52,14 @@ const PUBLIC_TABLES = [
 const EMPTY_CONFIG: SupabaseConfig = { projectUrl: "", anonKey: "" };
 
 async function countVisibleRows(projectUrl: string, anonKey: string, table: string): Promise<number> {
-  const column = table === "riba_pagamenti" ? "deadline_key" : table === "preventivi_sequenza" ? "anno" : "id";
+  const column =
+    table === "riba_pagamenti"
+      ? "deadline_key"
+      : table === "preventivi_sequenza"
+      ? "anno"
+      : table === "listini_eliminazioni"
+      ? "revision"
+      : "id";
   const response = await supabaseFetch(`${projectUrl}/rest/v1/${table}?select=${column}&limit=1`, {
     method: "GET",
     headers: { apikey: anonKey, Prefer: "count=exact" },
@@ -220,8 +228,23 @@ export function SupabaseConnectionFields() {
       </fieldset>
 
       <div className="flex flex-wrap gap-3">
-        <Button type="button" size="sm" disabled={busy || downloadingAll || !status} onClick={save}>Salva sul PC</Button>
-        <Button type="button" size="sm" variant="secondary" disabled={busy || checking || downloadingAll || !canVerify} onClick={verify}>
+        <Button
+          type="button"
+          size="sm"
+          disabled={busy || downloadingAll || !status}
+          onClick={save}
+          title="Salva localmente su questo PC l'URL del progetto Supabase e la chiave API pubblica (anon)"
+        >
+          Salva sul PC
+        </Button>
+        <Button
+          type="button"
+          size="sm"
+          variant="secondary"
+          disabled={busy || checking || downloadingAll || !canVerify}
+          onClick={verify}
+          title="Controlla in sola lettura che tutte le tabelle applicative su Supabase siano raggiungibili e mostra il conteggio righe"
+        >
           {checking ? <LoaderCircle className="mr-2 h-4 w-4 animate-spin" /> : <Search className="mr-2 h-4 w-4" />}
           Verifica accesso
         </Button>

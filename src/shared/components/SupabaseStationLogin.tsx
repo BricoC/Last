@@ -30,7 +30,15 @@ export function SupabaseStationLogin() {
     return (
       <div className="flex flex-wrap items-center gap-2 text-xs">
         <span>Postazione connessa ({connectedEmail})</span>
-        <Button type="button" variant="secondary" size="sm" onClick={() => void forgetSupabaseSession()}>Disconnetti</Button>
+        <Button
+          type="button"
+          variant="secondary"
+          size="sm"
+          onClick={() => void forgetSupabaseSession()}
+          title="Chiude la sessione dell'account Supabase su questa postazione (non cancella dati sul cloud o sul PC)"
+        >
+          Disconnetti
+        </Button>
       </div>
     );
   }

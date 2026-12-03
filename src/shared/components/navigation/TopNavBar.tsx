@@ -157,6 +157,21 @@ export const TopNavBar: React.FC = () => {
   const isSyncingRef = useRef<boolean>(false);
   const fetchCloudStatusInFlightRef = useRef<Promise<void> | null>(null);
 
+  const [currentClockTime, setCurrentClockTime] = useState<string>(() => {
+    const d = new Date();
+    return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+  });
+
+  useEffect(() => {
+    const updateClock = () => {
+      const d = new Date();
+      setCurrentClockTime(`${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`);
+    };
+    updateClock();
+    const timer = setInterval(updateClock, 15000);
+    return () => clearInterval(timer);
+  }, []);
+
   const [lastSyncTime, setLastSyncTime] = useState<string | null>(() => {
     const stored = localStorage.getItem("last_supabase_sync_timestamp");
     if (stored) {
@@ -699,22 +714,23 @@ export const TopNavBar: React.FC = () => {
         >
           <button
             type="button"
-            onClick={sessionEmail ? () => void handleManualSync(false) : () => setShowCloudLogin((open) => !open)}
+            onClick={sessionEmail ? undefined : () => setShowCloudLogin((open) => !open)}
             aria-expanded={sessionEmail ? undefined : showCloudLogin}
             disabled={isSyncing}
             className={cn(
-              "flex items-center space-x-1.5 px-2.5 py-1 rounded-md text-[11px] font-semibold border transition-all cursor-pointer",
+              "flex items-center space-x-1.5 px-2.5 py-1 rounded-md text-[11px] font-semibold border transition-all",
+              sessionEmail ? "cursor-default" : "cursor-pointer",
               isSyncing
                 ? "bg-amber-500/15 border-amber-500/40 text-amber-300"
                 : gapWarning
                 ? "bg-amber-500/15 border-amber-500/40 text-amber-300 hover:bg-amber-500/25"
                 : cloudStatus?.error || cloudStatus?.hasPendingRemoteChanges || cloudStatus?.hasPendingLocalChanges
                 ? "bg-amber-500/20 border-amber-500/50 text-amber-300 hover:bg-amber-500/30"
-                : lastSyncTime
+                : lastSyncTime || sessionEmail
                 ? "bg-emerald-500/15 border-emerald-500/30 text-emerald-400 hover:bg-emerald-500/25"
                 : "bg-[var(--background)] border-[var(--border)] text-[var(--muted-foreground)] hover:text-[var(--foreground)]"
             )}
-            title="Sincronizzazione Cloud Supabase (Passa sopra con il mouse per visualizzare data ultimo scaricamento e stato effettivo del Cloud)"
+            title="Stato Cloud Supabase (Passa sopra con il mouse per i dettagli e per sincronizzare dal tasto verde)"
           >
             {isSyncing ? (
               <Loader2 className="w-3.5 h-3.5 animate-spin text-amber-400" />
@@ -736,9 +752,7 @@ export const TopNavBar: React.FC = () => {
                 ? "Cloud: Nuovi dati!"
                 : cloudStatus?.hasPendingLocalChanges
                 ? "Cloud: Dati da inviare"
-                : lastSyncTime
-                ? `Cloud: ${lastSyncTime}`
-                : "Cloud Sync"}
+                : `Cloud: ${currentClockTime}`}
             </span>
           </button>
 
