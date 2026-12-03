@@ -12,6 +12,39 @@ BEGIN
 END $$;
 REVOKE ALL ON FUNCTION last_private.assign_price_list_revision() FROM PUBLIC, anon, authenticated;
 
+CREATE TABLE IF NOT EXISTS public.listini_eliminazioni (
+  revision bigint PRIMARY KEY,
+  table_name text NOT NULL,
+  row_id bigint NOT NULL,
+  deleted_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS last_price_list_deletions_stream_rev
+  ON public.listini_eliminazioni(table_name, revision);
+ALTER TABLE public.listini_eliminazioni ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON public.listini_eliminazioni FROM PUBLIC, anon, authenticated;
+GRANT SELECT ON public.listini_eliminazioni TO authenticated;
+DROP POLICY IF EXISTS "Last station sync" ON public.listini_eliminazioni;
+CREATE POLICY "Last station sync" ON public.listini_eliminazioni
+  FOR SELECT TO authenticated
+  USING ((SELECT public.last_station_is_allowed()));
+DROP POLICY IF EXISTS "Last block anonymous access" ON public.listini_eliminazioni;
+CREATE POLICY "Last block anonymous access" ON public.listini_eliminazioni
+  AS RESTRICTIVE FOR ALL TO anon
+  USING (false) WITH CHECK (false);
+
+CREATE OR REPLACE FUNCTION last_private.record_price_list_deletion()
+RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path = '' AS $$
+DECLARE
+  rev bigint;
+BEGIN
+  PERFORM pg_advisory_xact_lock(162842179, hashtext(TG_TABLE_NAME));
+  rev := nextval('last_private.price_list_sync_revision');
+  INSERT INTO public.listini_eliminazioni (revision, table_name, row_id)
+  VALUES (rev, TG_TABLE_NAME, OLD.id);
+  RETURN OLD;
+END $$;
+REVOKE ALL ON FUNCTION last_private.record_price_list_deletion() FROM PUBLIC, anon, authenticated;
+
 DO $$
 DECLARE stream text;
 BEGIN
@@ -23,6 +56,9 @@ BEGIN
     EXECUTE format('DROP TRIGGER IF EXISTS last_assign_price_list_revision ON public.%I', stream);
     EXECUTE format('CREATE TRIGGER last_assign_price_list_revision BEFORE INSERT OR UPDATE ON public.%I
       FOR EACH ROW EXECUTE FUNCTION last_private.assign_price_list_revision()', stream);
+    EXECUTE format('DROP TRIGGER IF EXISTS last_record_price_list_deletion ON public.%I', stream);
+    EXECUTE format('CREATE TRIGGER last_record_price_list_deletion AFTER DELETE ON public.%I
+      FOR EACH ROW EXECUTE FUNCTION last_private.record_price_list_deletion()', stream);
   END LOOP;
 END $$;
 

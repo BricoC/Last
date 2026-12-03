@@ -837,11 +837,11 @@ export class PriceListSyncService {
       ]);
 
       if ((!rawGen || rawGen.length === 0) && (!rawVar || rawVar.length === 0)) {
-        const removedGen = await this.reconcileRemotePriceListDeletions(
-          creds, db, "listino_generale", "listino_generale", "gen_", "listino_generale"
+        const removedGen = await this.syncRemoteDeletionsForStream(
+          creds, db, "listino_generale", "listino_generale", "gen_", cursor.get("listino_generale"), "listino_generale"
         );
-        const removedVar = await this.reconcileRemotePriceListDeletions(
-          creds, db, "listini_vari", "listino_generale", "var_", "listini_vari"
+        const removedVar = await this.syncRemoteDeletionsForStream(
+          creds, db, "listini_vari", "listino_generale", "var_", cursor.get("listini_vari"), "listini_vari"
         );
         return { updatedCount: removedGen + removedVar, updatedRows: [] };
       }
@@ -913,11 +913,11 @@ export class PriceListSyncService {
         ...priceListPullWrites(creds.projectUrl, [["listino_generale", rawGen], ["listini_vari", rawVar]]),
       ]);
 
-      const removedGen = await this.reconcileRemotePriceListDeletions(
-        creds, db, "listino_generale", "listino_generale", "gen_", "listino_generale"
+      const removedGen = await this.syncRemoteDeletionsForStream(
+        creds, db, "listino_generale", "listino_generale", "gen_", cursor.get("listino_generale"), "listino_generale"
       );
-      const removedVar = await this.reconcileRemotePriceListDeletions(
-        creds, db, "listini_vari", "listino_generale", "var_", "listini_vari"
+      const removedVar = await this.syncRemoteDeletionsForStream(
+        creds, db, "listini_vari", "listino_generale", "var_", cursor.get("listini_vari"), "listini_vari"
       );
 
       const updatedRows = await db.select<ListinoGeneraleRow[]>(
@@ -953,8 +953,8 @@ export class PriceListSyncService {
       );
 
       if (!rawClienti || rawClienti.length === 0) {
-        const removedCli = await this.reconcileRemotePriceListDeletions(
-          creds, db, "listini_clienti", "listini_clienti", "cli_"
+        const removedCli = await this.syncRemoteDeletionsForStream(
+          creds, db, "listini_clienti", "listini_clienti", "cli_", cursor.get("listini_clienti")
         );
         return { updatedCount: removedCli, updatedRows: [] };
       }
@@ -968,8 +968,8 @@ export class PriceListSyncService {
         ...priceListPullWrites(creds.projectUrl, [["listini_clienti", rawClienti]]),
       ]);
 
-      const removedCli = await this.reconcileRemotePriceListDeletions(
-        creds, db, "listini_clienti", "listini_clienti", "cli_"
+      const removedCli = await this.syncRemoteDeletionsForStream(
+        creds, db, "listini_clienti", "listini_clienti", "cli_", cursor.get("listini_clienti")
       );
 
       const updatedRows = await db.select<ListinoClienteRow[]>(
@@ -980,6 +980,109 @@ export class PriceListSyncService {
     } catch (err: any) {
       console.warn("[PriceListSyncService] Sincronizzazione incrementale clienti fallita:", err);
       return { updatedCount: 0, updatedRows: [], error: err?.message || String(err) };
+    }
+  }
+
+  /**
+   * Sincronizza le cancellazioni remote tramite tombstone (`listini_eliminazioni`) se disponibile
+   * e con cursore già inizializzato; altrimenti fa fallback sicuro alla riconciliazione per conteggio.
+   */
+  private async syncRemoteDeletionsForStream(
+    creds: { projectUrl: string; anonKey: string },
+    db: Awaited<ReturnType<typeof getDatabase>>,
+    cloudTable: PriceListCloudTable,
+    localTable: "listino_generale" | "listini_clienti",
+    idPrefix: "gen_" | "var_" | "cli_",
+    sinceRevision: string | undefined,
+    sourceTableFilter?: "listino_generale" | "listini_vari",
+  ): Promise<number> {
+    if (sinceRevision && /^\d+$/.test(sinceRevision)) {
+      const tombstoneResult = await this.applyRemoteTombstoneDeletions(
+        creds, db, cloudTable, localTable, idPrefix, sinceRevision, sourceTableFilter
+      );
+      if (tombstoneResult.supported) {
+        return tombstoneResult.deletedCount;
+      }
+    }
+    return this.reconcileRemotePriceListDeletions(
+      creds, db, cloudTable, localTable, idPrefix, sourceTableFilter
+    );
+  }
+
+  private async applyRemoteTombstoneDeletions(
+    creds: { projectUrl: string; anonKey: string },
+    db: Awaited<ReturnType<typeof getDatabase>>,
+    cloudTable: PriceListCloudTable,
+    localTable: "listino_generale" | "listini_clienti",
+    idPrefix: "gen_" | "var_" | "cli_",
+    sinceRevision: string,
+    sourceTableFilter?: "listino_generale" | "listini_vari",
+  ): Promise<{ supported: boolean; deletedCount: number }> {
+    try {
+      let cursorRev = sinceRevision;
+      const deletedIds: string[] = [];
+      const revisionRows: Array<{ last_sync_revision: string | number }> = [];
+
+      for (;;) {
+        const url = new URL("/rest/v1/listini_eliminazioni", creds.projectUrl);
+        url.searchParams.set("select", "revision,row_id");
+        url.searchParams.set("table_name", `eq.${cloudTable}`);
+        url.searchParams.set("revision", `gt.${cursorRev}`);
+        url.searchParams.set("order", "revision.asc");
+        url.searchParams.set("limit", String(PAGE_SIZE));
+
+        const res = await supabaseFetch(url.toString(), {
+          headers: buildAuthHeaders(creds.anonKey, { Prefer: "count=exact" }),
+        });
+        if (!res.ok) {
+          if (res.status === 404 || res.status === 400) {
+            return { supported: false, deletedCount: 0 };
+          }
+          return { supported: true, deletedCount: 0 };
+        }
+        if (cursorRev === sinceRevision && !res.headers.get("content-range")) {
+          return { supported: false, deletedCount: 0 };
+        }
+        const page = (await res.json()) as Array<{ revision: string | number; row_id: string | number }>;
+        if (!Array.isArray(page) || page.length === 0) break;
+        for (const item of page) {
+          if (item?.row_id != null) deletedIds.push(`${idPrefix}${item.row_id}`);
+          if (item?.revision != null) revisionRows.push({ last_sync_revision: item.revision });
+        }
+        const tailRev = page[page.length - 1]?.revision;
+        if (tailRev == null) break;
+        cursorRev = String(tailRev);
+        if (page.length < PAGE_SIZE) break;
+      }
+
+      if (deletedIds.length === 0 && revisionRows.length === 0) {
+        return { supported: true, deletedCount: 0 };
+      }
+
+      const uniqueIds = Array.from(new Set(deletedIds));
+      const existing = uniqueIds.length > 0
+        ? await db.select<{ id: string }[]>(
+            `SELECT id FROM ${localTable}
+             WHERE sync_revision IS NULL
+               AND id IN (SELECT value FROM json_each($1))` +
+              (sourceTableFilter ? " AND source_table = $2" : ""),
+            sourceTableFilter ? [JSON.stringify(uniqueIds), sourceTableFilter] : [JSON.stringify(uniqueIds)],
+          )
+        : [];
+
+      const writes: SqliteWrite[] = [
+        ...existing.map((r) => ({
+          sql: `DELETE FROM ${localTable} WHERE id = $1 AND sync_revision IS NULL`,
+          params: [r.id],
+        })),
+        ...priceListPullWrites(creds.projectUrl, [[cloudTable, revisionRows]]),
+      ];
+      if (writes.length > 0) {
+        await applyLocalDatabaseBatch(writes);
+      }
+      return { supported: true, deletedCount: existing.length };
+    } catch {
+      return { supported: false, deletedCount: 0 };
     }
   }
 
@@ -1016,7 +1119,7 @@ export class PriceListSyncService {
         countParams,
       );
       const localCloudPrefixedCount = Number(localCountRow?.cnt ?? 0);
-      if (localCloudPrefixedCount === 0 || localCloudPrefixedCount <= remoteTotal) return 0;
+      if (localCloudPrefixedCount === 0 || localCloudPrefixedCount < remoteTotal) return 0;
 
       const remoteIds = new Set<string>();
       const PAGE_SIZE = 1000;
