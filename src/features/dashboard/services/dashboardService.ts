@@ -1,4 +1,5 @@
 import { ddtQuantitySql } from "@/features/ddt-studio/utils/ddtQuantity";
+import { resolveDestinazioneDisplay } from "@/features/ddt-studio/utils/ddtCalculations";
 import { getDatabase } from "@/shared/data-layer/database";
 import { tokenizeSearch } from "@/shared/hooks/useFragmentSearch";
 import { normalizeArticleDescription } from "@/features/ddt-studio/utils/articleDescriptionNormalizer";
@@ -9,6 +10,47 @@ export type { DdtListViewRow };
 export interface DayDdtListRow extends DdtListViewRow {
   vatSubunits: number;
   totalDocumentSubunits: number;
+}
+
+function formatDashboardDestination(row: {
+  client_name?: string | null;
+  destination_name?: string | null;
+  destination_address?: string | null;
+  destination_city?: string | null;
+}): {
+  display: string;
+  destinationName: string;
+  destinationAddress: string;
+  destinationCity: string;
+} {
+  const resolved = resolveDestinazioneDisplay({
+    client_name: row.client_name ?? undefined,
+    destination_name: row.destination_name ?? undefined,
+    destination_address: row.destination_address ?? undefined,
+    destination_city: row.destination_city ?? undefined,
+  });
+  const clientUpper = (row.client_name || "").trim().toUpperCase();
+  const candidates = [
+    resolved.nome && resolved.nome.trim().toUpperCase() !== clientUpper ? resolved.nome : "",
+    resolved.indirizzo,
+    resolved.citta,
+  ];
+  const seen = new Set<string>();
+  const uniqueParts: string[] = [];
+  for (const part of candidates) {
+    const trimmed = part.trim();
+    if (!trimmed) continue;
+    const key = trimmed.toUpperCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    uniqueParts.push(trimmed);
+  }
+  return {
+    display: uniqueParts.join(" · "),
+    destinationName: (row.destination_name || "").trim(),
+    destinationAddress: (row.destination_address || "").trim(),
+    destinationCity: (row.destination_city || "").trim(),
+  };
 }
 
 export interface MonthlyMetric {
@@ -416,12 +458,7 @@ export class DashboardService {
     }
 
     const recentDdts: DashboardRecentDdt[] = recentDdtRows.map((r) => {
-      const dName = (r.destination_name || "").trim();
-      const dAddr = (r.destination_address || "").trim();
-      const dCity = (r.destination_city || "").trim();
-      const cName = (r.client_name || "").trim();
-      const meaningfulName = dName && dName.toUpperCase() !== cName.toUpperCase() ? dName : "";
-      const display = [meaningfulName, dAddr, dCity].filter(Boolean).join(" · ");
+      const dest = formatDashboardDestination(r);
       const pricingStatus = pricingStatusMap.get(r.id) ?? "unpriced";
 
       return {
@@ -430,10 +467,10 @@ export class DashboardService {
         series: r.series || "",
         docDate: r.doc_date,
         clientName: r.client_name,
-        destination: display,
-        destinationName: dName,
-        destinationAddress: dAddr,
-        destinationCity: dCity,
+        destination: dest.display,
+        destinationName: dest.destinationName,
+        destinationAddress: dest.destinationAddress,
+        destinationCity: dest.destinationCity,
         totalDocument: (Number(r.total_document_subunits) || 0) / 100000,
         hasCompleteMargins: pricingStatus === "complete_with_margins",
         pricingStatus,
@@ -950,12 +987,7 @@ export class DashboardService {
     });
 
     return rows.map((r) => {
-      const dName = (r.destination_name || "").trim();
-      const dAddr = (r.destination_address || "").trim();
-      const dCity = (r.destination_city || "").trim();
-      const cName = (r.client_name || "").trim();
-      const meaningfulName = dName && dName.toUpperCase() !== cName.toUpperCase() ? dName : "";
-      const display = [meaningfulName, dAddr, dCity].filter(Boolean).join(" · ");
+      const dest = formatDashboardDestination(r);
       const pricingStatus = pricingStatusMap.get(r.id) ?? "unpriced";
 
       return {
@@ -964,10 +996,10 @@ export class DashboardService {
         series: r.series || "",
         docDate: r.doc_date,
         clientName: r.client_name,
-        destination: display,
-        destinationName: dName,
-        destinationAddress: dAddr,
-        destinationCity: dCity,
+        destination: dest.display,
+        destinationName: dest.destinationName,
+        destinationAddress: dest.destinationAddress,
+        destinationCity: dest.destinationCity,
         totalDocument: (Number(r.total_document_subunits) || 0) / 100000,
         hasCompleteMargins: pricingStatus === "complete_with_margins",
         pricingStatus,
@@ -1334,7 +1366,7 @@ export class DashboardService {
     let sql = `
       SELECT 
         d.id, d.year, d.doc_number, d.series, d.doc_date, d.client_name,
-        d.destination_name, d.destination_city, d.status,
+        d.destination_name, d.destination_address, d.destination_city, d.status,
         d.total_taxable_subunits, d.total_vat_subunits, d.total_document_subunits,
         d.operator, d.transport_reason, d.order_reference, d.payment_method,
         COALESCE(SUM(CASE WHEN i.deleted_at IS NULL THEN
@@ -1372,6 +1404,7 @@ export class DashboardService {
       doc_date: string;
       client_name: string;
       destination_name: string | null;
+      destination_address: string | null;
       destination_city: string | null;
       status: string;
       total_taxable_subunits: number;
@@ -1399,7 +1432,7 @@ export class DashboardService {
         series: row.series || "",
         date: row.doc_date,
         client: row.client_name,
-        destination: [row.destination_name, row.destination_city].filter(Boolean).join(" · "),
+        destination: formatDashboardDestination(row).display,
         status: row.status,
         taxableSubunits: Number(row.total_taxable_subunits ?? 0),
         vatSubunits: Number(row.total_vat_subunits ?? 0),

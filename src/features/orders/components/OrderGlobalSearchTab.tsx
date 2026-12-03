@@ -10,14 +10,12 @@ import { OrderItem, Supplier } from "@/features/orders/types/order";
 import { orderRepository } from "@/features/orders/services/orderRepository";
 import { orderSupabaseService } from "@/features/orders/services/orderSupabaseService";
 import { orderEmailService } from "@/features/orders/services/orderEmailService";
-import { orderExcelService } from "@/features/orders/services/orderExcelService";
 import { getFornitoreColor } from "@/features/orders/utils/constants";
 import {
   Package,
   Archive,
   Trash2,
   Highlighter,
-  Download,
   Mail,
   RotateCcw,
   CheckCircle2,
@@ -247,16 +245,6 @@ export const OrderGlobalSearchTab: React.FC<OrderGlobalSearchTabProps> = ({
     showToast(`${selectedActiveRows.length} ordini spostati nel cestino`);
     setSelectedActiveRows([]);
     void runSearch(searchQuery);
-  };
-
-  // Esporta tabella superiore in Excel
-  const handleExportActiveExcel = async () => {
-    const res = await orderExcelService.exportOrdersToExcel(activeOrders, "attivi");
-    if (res.success) {
-      showToast("File salvato sul Desktop con successo");
-    } else {
-      showToast(`Errore esportazione: ${res.error}`);
-    }
   };
 
   // Colonne Tabella in Alto (Ordini Attivi - Esattamente identica alla principale)
@@ -563,14 +551,6 @@ export const OrderGlobalSearchTab: React.FC<OrderGlobalSearchTabProps> = ({
                     <span>Cestina ({selectedActiveRows.length})</span>
                   </button>
                 )}
-
-                <button
-                  onClick={handleExportActiveExcel}
-                  className="flex items-center gap-1 px-2 py-1 rounded text-xs font-medium bg-[var(--background)] border border-[var(--border)] text-[var(--muted-foreground)] hover:text-white"
-                >
-                  <Download className="w-3 h-3 text-emerald-400" />
-                  <span>Excel</span>
-                </button>
               </div>
 
               <span className="text-[11px] text-[var(--muted-foreground)]">

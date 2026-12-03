@@ -37,7 +37,6 @@
     "react-resizable-panels": "^3.0.6",
     "tailwind-merge": "^3.5.0",
     "tailwindcss": "^4.3.3",
-    "xlsx": "https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz",
     "zustand": "^5.0.11"
   },
   "devDependencies": {

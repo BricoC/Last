@@ -1,7 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
-import * as XLSX from "xlsx";
 import { getDatabase } from "@/shared/data-layer/database";
 import { applyLocalDatabaseBatch, type SqliteWrite } from "@/shared/data-layer/localDatabaseBatch";
+import { loadExcelWorkbook, worksheetToMatrix } from "@/shared/utils/excelReaderUtils";
 import { parseItalianNumber } from "@/shared/utils/numberUtils";
 import type {
   SupplierPriceListItem,
@@ -208,14 +208,18 @@ export class SupplierPriceListService {
       filePath: file.path,
     });
     const binaryStr = atob(base64Str);
-    const wb = XLSX.read(binaryStr, { type: "binary", dense: true });
+    const bytes = new Uint8Array(binaryStr.length);
+    for (let i = 0; i < binaryStr.length; i++) {
+      bytes[i] = binaryStr.charCodeAt(i);
+    }
+    const wb = await loadExcelWorkbook(bytes, file.filename);
 
-    if (!wb.SheetNames || wb.SheetNames.length === 0) return 0;
+    if (!wb.worksheets || wb.worksheets.length === 0) return 0;
 
     // Seleziona il foglio più probabile
-    let sheetName = wb.SheetNames[0];
-    for (const name of wb.SheetNames) {
-      const lower = name.toLowerCase();
+    let ws = wb.worksheets[0];
+    for (const sheet of wb.worksheets) {
+      const lower = sheet.name.toLowerCase();
       if (
         lower.includes("listino") ||
         lower.includes("base") ||
@@ -224,19 +228,14 @@ export class SupplierPriceListService {
         lower.includes("export") ||
         lower.includes("foglio1")
       ) {
-        sheetName = name;
+        ws = sheet;
         break;
       }
     }
 
-    const ws = wb.Sheets[sheetName];
     if (!ws) return 0;
 
-    const rawRows = XLSX.utils.sheet_to_json<unknown[]>(ws, {
-      header: 1,
-      defval: "",
-      blankrows: false,
-    });
+    const rawRows = worksheetToMatrix(ws);
 
     if (rawRows.length < 2) return 0;
 

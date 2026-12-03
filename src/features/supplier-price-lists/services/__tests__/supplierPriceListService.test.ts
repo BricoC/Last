@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
-import * as XLSX from "xlsx";
+import ExcelJS from "exceljs";
 
 let memSqlite: DatabaseSync;
 
@@ -110,14 +110,13 @@ beforeEach(() => {
 
 describe("SupplierPriceListService (Level-2 integration)", () => {
   it("scanAndSync imports valid Excel files, skips unchanged files, deletes removed files, and tracks failedFiles", async () => {
-    const wb = XLSX.utils.book_new();
-    const ws = XLSX.utils.aoa_to_sheet([
-      ["Codice", "Descrizione", "Prezzo Listino", "U.M."],
-      ["A100", "Vite Legno 4x40", 12.5, "CF"],
-      ["A200", "Tassello Nylon", 8.0, "CF"],
-    ]);
-    XLSX.utils.book_append_sheet(wb, ws, "Listino");
-    const validBase64 = XLSX.write(wb, { type: "base64", bookType: "xlsx" });
+    const wb = new ExcelJS.Workbook();
+    const ws = wb.addWorksheet("Listino");
+    ws.addRow(["Codice", "Descrizione", "Prezzo Listino", "U.M."]);
+    ws.addRow(["A100", "Vite Legno 4x40", 12.5, "CF"]);
+    ws.addRow(["A200", "Tassello Nylon", 8.0, "CF"]);
+    const buffer = await wb.xlsx.writeBuffer();
+    const validBase64 = Buffer.from(buffer).toString("base64");
 
     // Seed an unchanged file and a removed file in SQLite
     memSqlite.exec(`

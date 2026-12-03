@@ -13,7 +13,6 @@ import {
 import { OrderItem, Supplier } from "@/features/orders/types/order";
 import { orderSupabaseService } from "@/features/orders/services/orderSupabaseService";
 import { orderEmailService } from "@/features/orders/services/orderEmailService";
-import { orderExcelService } from "@/features/orders/services/orderExcelService";
 import { TODAY, getFornitoreColor, parseHighlights, HIGHLIGHT_COLUMN_MAP } from "@/features/orders/utils/constants";
 import { OrderShortcutsModal } from "./OrderShortcutsModal";
 import { ExcelTextEditor } from "./editors/ExcelTextEditor";
@@ -23,8 +22,6 @@ import {
   Archive,
   Trash2,
   Highlighter,
-  Download,
-  Upload,
   RefreshCw,
   Keyboard,
   CheckCircle2,
@@ -48,7 +45,6 @@ export const OrdersActiveTab: React.FC<OrdersActiveTabProps> = ({
   clearTargetOrder,
 }) => {
   const gridRef = useRef<AgGridReact<OrderItem>>(null);
-  const fileInputRef = useRef<HTMLInputElement>(null);
   const focusedSupplierRef = useRef<string | null>(null);
   const activeDraftRowKeyRef = useRef<string | null>(null);
   const pendingSaveByRowKeyRef = useRef<Map<string, Promise<void>>>(new Map());
@@ -888,52 +884,6 @@ export const OrdersActiveTab: React.FC<OrdersActiveTabProps> = ({
     }
   };
 
-  // Esportazione Excel
-  const handleExportExcel = async () => {
-    const filled: OrderItem[] = [];
-    gridRef.current?.api?.forEachNode((node) => {
-      if (node.data && !node.data.isNew) {
-        filled.push(node.data);
-      }
-    });
-    const res = await orderExcelService.exportOrdersToExcel(filled, "attivi");
-    if (res.success) {
-      showToast("File salvato sul desktop con successo");
-    } else {
-      showToast(`Errore esportazione: ${res.error}`);
-    }
-  };
-
-  // Importazione Excel
-  const handleImportExcel = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-
-    try {
-      const items = await orderExcelService.parseOrdersExcelFile(file);
-      if (items.length === 0) {
-        showToast("Il file Excel non contiene ordini validi");
-        return;
-      }
-      for (const it of items) {
-        await orderSupabaseService.saveOrder(
-          {
-            id: "",
-            ...it,
-          } as OrderItem,
-          true
-        );
-      }
-      showToast(`${items.length} ordini importati con successo!`);
-      await loadActiveOrders();
-      if (onRefreshData) onRefreshData();
-    } catch {
-      showToast("Errore durante l'importazione Excel");
-    } finally {
-      if (fileInputRef.current) fileInputRef.current.value = "";
-    }
-  };
-
   // Definizione Colonne AG Grid
   const columnDefs: ColDef<OrderItem>[] = useMemo(
     () => [
@@ -1167,24 +1117,6 @@ export const OrdersActiveTab: React.FC<OrdersActiveTabProps> = ({
           <div className="h-4 w-px bg-[var(--border)] mx-1" />
 
           <button
-            onClick={handleExportExcel}
-            className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-xs font-medium bg-[var(--card)] hover:bg-[var(--background)] border border-[var(--border)] text-[var(--muted-foreground)] hover:text-[var(--foreground)] cursor-pointer transition-colors"
-            title="Esporta ordini in file Excel"
-          >
-            <Download className="w-3.5 h-3.5 text-emerald-400" />
-            <span>Excel</span>
-          </button>
-
-          <button
-            onClick={() => fileInputRef.current?.click()}
-            className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-xs font-medium bg-[var(--card)] hover:bg-[var(--background)] border border-[var(--border)] text-[var(--muted-foreground)] hover:text-[var(--foreground)] cursor-pointer transition-colors"
-            title="Importa ordini da file Excel"
-          >
-            <Upload className="w-3.5 h-3.5 text-blue-400" />
-            <span>Importa</span>
-          </button>
-
-          <button
             onClick={handleManualRefresh}
             className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-xs font-medium bg-[var(--card)] hover:bg-[var(--background)] border border-[var(--border)] text-[var(--muted-foreground)] hover:text-[var(--foreground)] cursor-pointer transition-colors"
             title="Aggiorna ordini da Supabase Cloud"
@@ -1199,14 +1131,6 @@ export const OrdersActiveTab: React.FC<OrdersActiveTabProps> = ({
           >
             <Keyboard className="w-3.5 h-3.5 text-yellow-400" />
           </button>
-
-          <input
-            ref={fileInputRef}
-            type="file"
-            accept=".xlsx,.xls"
-            onChange={handleImportExcel}
-            className="hidden"
-          />
         </div>
 
         <div className="flex items-center gap-3 text-xs">

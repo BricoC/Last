@@ -3,12 +3,10 @@ import { AgGridReact } from "ag-grid-react";
 import { ColDef } from "ag-grid-community";
 import { OrderItem } from "@/features/orders/types/order";
 import { orderSupabaseService } from "@/features/orders/services/orderSupabaseService";
-import { orderExcelService } from "@/features/orders/services/orderExcelService";
 import { getFornitoreColor } from "@/features/orders/utils/constants";
 import {
   RotateCcw,
   Trash2,
-  Download,
   RefreshCw,
   CheckCircle2,
   Archive,
@@ -91,15 +89,6 @@ export const OrdersArchiveTab: React.FC<OrdersArchiveTabProps> = ({
     showToast(`${toDelete.length} ordini spostati nel cestino`);
     await orderSupabaseService.moveToTrash(toDelete);
     if (onRefreshData) onRefreshData();
-  };
-
-  const handleExportExcel = async () => {
-    const res = await orderExcelService.exportOrdersToExcel(orders, "archiviati");
-    if (res.success) {
-      showToast("Archivio salvato sul Desktop con successo");
-    } else {
-      showToast(`Errore esportazione: ${res.error}`);
-    }
   };
 
   const columnDefs: ColDef<OrderItem>[] = useMemo(
@@ -222,14 +211,6 @@ export const OrdersArchiveTab: React.FC<OrdersArchiveTabProps> = ({
               </button>
             </>
           )}
-
-          <button
-            onClick={handleExportExcel}
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium bg-[var(--card)] hover:bg-[var(--background)] border border-[var(--border)] text-[var(--muted-foreground)] hover:text-[var(--foreground)] cursor-pointer transition-colors"
-          >
-            <Download className="w-3.5 h-3.5 text-emerald-400" />
-            <span>Esporta Archivio Excel</span>
-          </button>
 
           <button
             onClick={loadArchive}

@@ -129,4 +129,24 @@ describe("DashboardService (Level-2 integration with SQLite)", () => {
     // Cutoff vs Cutoff: (200 - 100) / 100 * 100 = +100%
     expect(prevComp!.deltaPercent).toBeCloseTo(100, 2);
   });
+
+  it("normalizes and deduplicates DDT destination strings in getDdtsForMonth", async () => {
+    const now = new Date();
+    const y = now.getFullYear();
+    const monthNum = now.getMonth() + 1;
+    const m = String(monthNum).padStart(2, "0");
+
+    memSqlite.exec(`
+      INSERT INTO ddt_documents VALUES ('d-trevi', 3185, ${y}, '', '${y}-${m}-03', 'TREVITECH', 'VIA TAZIO NUVOLARI 19', 'VIA TAZIO NUVOLARI 19', 'CARRAIA', 'emesso', 'Vendita', 0, 0, 0, NULL);
+      INSERT INTO ddt_documents VALUES ('d-elisa', 3188, ${y}, '', '${y}-${m}-03', 'CARROZZERIA ELISA', 'CARRAIA - LU', '', 'CARRAIA - LU', 'emesso', 'Vendita', 0, 0, 0, NULL);
+      INSERT INTO ddt_documents VALUES ('d-tol', 3183, ${y}, '', '${y}-${m}-02', 'TOLENTINO', 'VIA DI TIGLIO - CARRAIA', 'VIA DI TIGLIO', 'CARRAIA', 'emesso', 'Vendita', 0, 0, 0, NULL);
+    `);
+
+    const { dashboardService } = await import("../dashboardService");
+    const ddts = await dashboardService.getDdtsForMonth(y, monthNum);
+
+    expect(ddts.find((d) => d.id === "d-trevi")?.destination).toBe("VIA TAZIO NUVOLARI 19 · CARRAIA");
+    expect(ddts.find((d) => d.id === "d-elisa")?.destination).toBe("CARRAIA - LU");
+    expect(ddts.find((d) => d.id === "d-tol")?.destination).toBe("VIA DI TIGLIO · CARRAIA");
+  });
 });

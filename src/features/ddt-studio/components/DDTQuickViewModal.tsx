@@ -21,6 +21,7 @@ import {
 import { DdtRepository } from "../services/ddtRepository";
 import { DdtDocument, DdtItem } from "../models/ddt";
 import { formatDdtMoney, formatDdtPercent, formatDdtViewDate } from "../services/ddtViewFormatting";
+import { resolveDestinazioneDisplay } from "../utils/ddtCalculations";
 import { DDTClientArticleHistoryModal } from "./DDTClientArticleHistoryModal";
 import { tokenizeSearch } from "@/shared/hooks/useFragmentSearch";
 import { useEscClose } from "@/shared/hooks/useEscClose";
@@ -530,22 +531,34 @@ export const DDTQuickViewModal: React.FC<DDTQuickViewModalProps> = ({
               </div>
 
               {/* Box Destinazione & Logistica */}
-              <div className="rounded-lg border border-[var(--border)] bg-[var(--card)] p-3 flex flex-col justify-between">
-                <div className="flex items-center gap-1.5 font-bold text-[var(--primary)] mb-1">
-                  <MapPin className="h-3.5 w-3.5" />
-                  <span className="uppercase text-[11px] tracking-wide">Destinazione Merci</span>
-                </div>
-                <div className="font-semibold text-[13px] text-[var(--foreground)] truncate">
-                  {doc.destination_name || "Stesso indirizzo cliente"}
-                </div>
-                <div className="text-[var(--muted-foreground)] text-[11.5px] mt-0.5">
-                  {[doc.destination_address, doc.destination_city].filter(Boolean).join(", ") || "—"}
-                </div>
-                <div className="text-[11px] text-[var(--muted-foreground)] mt-1 flex flex-wrap gap-x-3">
-                  {doc.transport_reason && <span>Causale: <strong>{doc.transport_reason}</strong></span>}
-                  {doc.carriage_terms && <span>Porto: <strong>{doc.carriage_terms}</strong></span>}
-                </div>
-              </div>
+              {(() => {
+                const destDisplay = resolveDestinazioneDisplay(doc);
+                const destSubParts = [destDisplay.indirizzo, destDisplay.citta]
+                  .map((part) => part.trim())
+                  .filter(
+                    (part, idx, arr) =>
+                      Boolean(part) &&
+                      arr.findIndex((other) => other.toUpperCase() === part.toUpperCase()) === idx
+                  );
+                return (
+                  <div className="rounded-lg border border-[var(--border)] bg-[var(--card)] p-3 flex flex-col justify-between">
+                    <div className="flex items-center gap-1.5 font-bold text-[var(--primary)] mb-1">
+                      <MapPin className="h-3.5 w-3.5" />
+                      <span className="uppercase text-[11px] tracking-wide">Destinazione Merci</span>
+                    </div>
+                    <div className="font-semibold text-[13px] text-[var(--foreground)] truncate">
+                      {destDisplay.nome || "Stesso indirizzo cliente"}
+                    </div>
+                    <div className="text-[var(--muted-foreground)] text-[11.5px] mt-0.5">
+                      {destSubParts.join(", ") || "—"}
+                    </div>
+                    <div className="text-[11px] text-[var(--muted-foreground)] mt-1 flex flex-wrap gap-x-3">
+                      {doc.transport_reason && <span>Causale: <strong>{doc.transport_reason}</strong></span>}
+                      {doc.carriage_terms && <span>Porto: <strong>{doc.carriage_terms}</strong></span>}
+                    </div>
+                  </div>
+                );
+              })()}
 
               {/* Box Info Commerciali & Totali */}
               <div className="rounded-lg border border-[var(--border)] bg-[var(--card)] p-3 flex flex-col justify-between">

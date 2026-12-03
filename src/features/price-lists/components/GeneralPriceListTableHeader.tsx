@@ -89,7 +89,15 @@ export const GeneralPriceListTableHeader: React.FC<GeneralPriceListTableHeaderPr
         )}
 
         {visibleColumns.data_ref !== false && (
-          <th className="px-2 py-2 text-center w-20">DATA</th>
+          <th
+            className="px-2 py-2 text-center w-20 cursor-pointer hover:text-[var(--foreground)]"
+            onClick={() => onToggleSort("data_ref")}
+          >
+            <div className="flex items-center justify-center space-x-1">
+              <span>DATA</span>
+              <ArrowUpDown className="w-3 h-3" />
+            </div>
+          </th>
         )}
 
         {visibleColumns.descrizione !== false && (
