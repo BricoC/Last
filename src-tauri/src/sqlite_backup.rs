@@ -558,10 +558,9 @@ mod tests {
     #[test]
     fn clear_offline_queues_clears_order_offline_queue() {
         tauri::async_runtime::block_on(async {
-            let fixture = StagedSnapshot::new(
-                &std::env::temp_dir().join("last-clear-order-queue-test.db"),
-            )
-            .unwrap();
+            let fixture =
+                StagedSnapshot::new(&std::env::temp_dir().join("last-clear-order-queue-test.db"))
+                    .unwrap();
             let options = SqliteConnectOptions::new()
                 .filename(&fixture.path)
                 .create_if_missing(true);
