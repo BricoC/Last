@@ -44,6 +44,29 @@ export const DashboardMonthlyPerformanceCard: React.FC<
     performanceReport?.availableComparisonYears ||
     yearsList.filter((y) => y !== performanceYear);
 
+  const tableContainerRef = React.useRef<HTMLDivElement>(null);
+  const currentMonthRowRef = React.useRef<HTMLTableRowElement>(null);
+  const tfootRef = React.useRef<HTMLTableSectionElement>(null);
+
+  React.useEffect(() => {
+    if (loadingPerformance || !performanceReport || performanceYear !== currentYearNum) return;
+    const container = tableContainerRef.current;
+    const row = currentMonthRowRef.current;
+    if (!container || !row) return;
+
+    const frameId = requestAnimationFrame(() => {
+      const containerRect = container.getBoundingClientRect();
+      const rowRect = row.getBoundingClientRect();
+      const footerHeight = tfootRef.current?.getBoundingClientRect().height ?? 0;
+      const visibleBottom = containerRect.bottom - footerHeight;
+      if (rowRect.bottom > visibleBottom) {
+        container.scrollTop += rowRect.bottom - visibleBottom + 2;
+      }
+    });
+
+    return () => cancelAnimationFrame(frameId);
+  }, [loadingPerformance, performanceReport, performanceYear, currentYearNum, currentMonthNum]);
+
   return (
     <div className="col-span-5 flex flex-col rounded-xl border border-[var(--border)] bg-[var(--card)] p-3 overflow-hidden shadow-xs">
       {/* Header Quadrante 2 */}
@@ -106,7 +129,10 @@ export const DashboardMonthlyPerformanceCard: React.FC<
       </div>
 
       {/* Tabella 12 Mesi Rendimento Economico */}
-      <div className="flex-1 min-h-0 overflow-auto no-scrollbar rounded-lg border border-[var(--border)] bg-[var(--background)]/40 flex flex-col">
+      <div
+        ref={tableContainerRef}
+        className="flex-1 min-h-0 overflow-auto no-scrollbar rounded-lg border border-[var(--border)] bg-[var(--background)]/40 flex flex-col"
+      >
         {loadingPerformance ? (
           <div className="h-full flex items-center justify-center text-xs text-[var(--muted-foreground)]">
             Caricamento rendimento mensile...
@@ -141,6 +167,7 @@ export const DashboardMonthlyPerformanceCard: React.FC<
                 return (
                   <tr
                     key={m.month}
+                    ref={isCurrent ? currentMonthRowRef : undefined}
                     onClick={() => onSelectMonthDaily(m.month)}
                     className={cn(
                       "transition-colors cursor-pointer group",
@@ -213,7 +240,10 @@ export const DashboardMonthlyPerformanceCard: React.FC<
               })}
             </tbody>
             {perfTotals && (
-              <tfoot className="bg-[var(--card)] border-t-2 border-[var(--border)] font-mono text-[11px] font-bold sticky bottom-0 z-10 select-none">
+              <tfoot
+                ref={tfootRef}
+                className="bg-[var(--card)] border-t-2 border-[var(--border)] font-mono text-[11px] font-bold sticky bottom-0 z-10 select-none"
+              >
                 <tr>
                   <td className="py-1.5 px-2 font-sans uppercase text-[10px] text-white avorio-ink">
                     Totale
