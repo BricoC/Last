@@ -6,6 +6,7 @@ import { offersSyncService } from "@/features/offers/services/offersSyncService"
 import { QuoteSyncService } from "@/features/quotes/services/quoteSyncService";
 import {
   getOutboxSummary,
+  getPendingOutboxMaxId,
   markOutboxEntitySynced,
   type OutboxSummary,
 } from "./offlineOutbox";
@@ -36,38 +37,45 @@ export async function flushAllPendingOutbox(): Promise<UnifiedOutboxFlushResult>
     {
       entity: "note",
       run: async () => {
+        const maxId = await getPendingOutboxMaxId("note");
         const res = await notesSyncService.sync();
         if (!res.success) throw new Error(res.error || "Errore sync note");
-        await markOutboxEntitySynced("note");
+        await markOutboxEntitySynced("note", undefined, maxId);
       },
     },
     {
       entity: "client",
       run: async () => {
+        const maxId = await getPendingOutboxMaxId("client");
         await clientSyncService.syncPendingClientsToSupabase();
-        await markOutboxEntitySynced("client");
+        await markOutboxEntitySynced("client", undefined, maxId);
       },
     },
     {
       entity: "order",
       run: async () => {
-        await orderSupabaseService.processOfflineQueue();
-        await markOutboxEntitySynced("order");
+        const maxId = await getPendingOutboxMaxId("order");
+        await orderSupabaseService.processOfflineQueue(true);
+        const failure = orderSupabaseService.getLastQueueFailure();
+        if (failure) throw new Error(failure);
+        await markOutboxEntitySynced("order", undefined, maxId);
       },
     },
     {
       entity: "offer",
       run: async () => {
+        const maxId = await getPendingOutboxMaxId("offer");
         const res = await offersSyncService.sync();
         if (!res.success) throw new Error(res.error || "Errore sync offerte");
-        await markOutboxEntitySynced("offer");
+        await markOutboxEntitySynced("offer", undefined, maxId);
       },
     },
     {
       entity: "quote",
       run: async () => {
+        const maxId = await getPendingOutboxMaxId("quote");
         await QuoteSyncService.retryPendingChanges();
-        await markOutboxEntitySynced("quote");
+        await markOutboxEntitySynced("quote", undefined, maxId);
       },
     },
   ];

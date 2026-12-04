@@ -24,9 +24,14 @@ const FORBIDDEN_INTERNAL_FILENAMES: &[&str] = &[
     "lastdata.db-wal",
     "lastdata.db-shm",
     "supabase.session.local.bin",
+    "supabase.session.dev.local.bin",
     "supabase.local.json",
+    "supabase.management.local.json",
+    "supabase.management.local.bin",
     "supabase.monitor.local.bin",
 ];
+
+const MAX_READ_ATTACHMENT_BYTES: u64 = 25 * 1024 * 1024;
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -126,19 +131,34 @@ fn parse_safe_base_dir_syntax(base_dir: &str) -> Result<PathBuf, String> {
     Ok(base)
 }
 
-fn ensure_safe_base_dir_root(canon_base: &Path, forbidden_dirs: &[PathBuf]) -> Result<(), String> {
-    if canon_base.parent().is_none() {
+fn normalize_path_for_prefix_check(path: &Path) -> String {
+    crate::strip_windows_verbatim_prefix(path)
+        .to_ascii_lowercase()
+        .replace('\\', "/")
+        .trim_end_matches('/')
+        .to_string()
+}
+
+fn ensure_safe_base_dir_root(base_path: &Path, forbidden_dirs: &[PathBuf]) -> Result<(), String> {
+    if base_path.parent().is_none() {
         return Err("La cartella allegati non può essere la root del disco.".to_string());
     }
+    let trimmed = normalize_path_for_prefix_check(base_path);
     for forbidden in forbidden_dirs {
-        if canon_base.starts_with(forbidden) || forbidden.starts_with(canon_base) {
+        let forbidden_norm = normalize_path_for_prefix_check(forbidden);
+        if forbidden_norm.is_empty() {
+            continue;
+        }
+        if trimmed == forbidden_norm
+            || trimmed.starts_with(&format!("{forbidden_norm}/"))
+            || forbidden_norm.starts_with(&format!("{trimmed}/"))
+        {
             return Err("La cartella allegati non può coincidere con le cartelle interne dell'applicazione.".to_string());
         }
     }
-    let normalized = crate::strip_windows_verbatim_prefix(canon_base)
-        .to_ascii_lowercase()
-        .replace('\\', "/");
-    let trimmed = normalized.trim_end_matches('/');
+    if trimmed == "c:/users" {
+        return Err("La cartella allegati non può puntare a una cartella di sistema.".to_string());
+    }
     let system_roots = [
         "/etc",
         "/usr",
@@ -151,12 +171,11 @@ fn ensure_safe_base_dir_root(canon_base: &Path, forbidden_dirs: &[PathBuf]) -> R
         "c:/program files",
         "c:/program files (x86)",
         "c:/programdata",
-        "c:/users",
     ];
-    if system_roots.iter().any(|sys| {
-        trimmed == *sys
-            || (sys.starts_with("c:/windows") && trimmed.starts_with(&format!("{sys}/")))
-    }) {
+    if system_roots
+        .iter()
+        .any(|sys| trimmed == *sys || trimmed.starts_with(&format!("{sys}/")))
+    {
         return Err("La cartella allegati non può puntare a una cartella di sistema.".to_string());
     }
     Ok(())
@@ -173,9 +192,38 @@ fn canonicalize_existing_base_dir(base_dir: &str) -> Result<PathBuf, String> {
     Ok(canon)
 }
 
-fn ensure_writable_base_dir(base_dir: &str) -> Result<PathBuf, String> {
+fn resolve_path_with_existing_ancestor(path: &Path) -> Result<PathBuf, String> {
+    let mut missing_parts = Vec::new();
+    let mut cursor = Some(path);
+    while let Some(curr) = cursor {
+        if curr.exists() {
+            let mut resolved = fs::canonicalize(curr).map_err(|e| {
+                format!(
+                    "Impossibile risolvere il percorso allegati ({}): {}",
+                    curr.display(),
+                    e
+                )
+            })?;
+            for part in missing_parts.into_iter().rev() {
+                resolved.push(part);
+            }
+            return Ok(resolved);
+        }
+        if let Some(name) = curr.file_name() {
+            missing_parts.push(name.to_os_string());
+        } else {
+            break;
+        }
+        cursor = curr.parent();
+    }
+    Ok(path.to_path_buf())
+}
+
+fn ensure_writable_base_dir(base_dir: &str, forbidden_dirs: &[PathBuf]) -> Result<PathBuf, String> {
     let base = parse_safe_base_dir_syntax(base_dir)?;
     ensure_not_symlink(&base, "la cartella allegati")?;
+    let pre_check_path = resolve_path_with_existing_ancestor(&base)?;
+    ensure_safe_base_dir_root(&pre_check_path, forbidden_dirs)?;
     if !base.exists() {
         fs::create_dir_all(&base).map_err(|e| {
             format!(
@@ -185,7 +233,9 @@ fn ensure_writable_base_dir(base_dir: &str) -> Result<PathBuf, String> {
             )
         })?;
     }
-    canonicalize_existing_base_dir(base_dir)
+    let canon = canonicalize_existing_base_dir(base_dir)?;
+    ensure_safe_base_dir_root(&canon, forbidden_dirs)?;
+    Ok(canon)
 }
 
 fn ensure_offer_subdir(canon_base: &Path, safe_id: &str, create: bool) -> Result<PathBuf, String> {
@@ -298,6 +348,7 @@ fn resolve_safe_relative_path(base_dir: &str, relative_path: &str) -> Result<Pat
     let canon_offer = ensure_offer_subdir(&canon_base, &safe_id, false)?;
     let target = canon_offer.join(file_part);
     ensure_not_symlink(&target, "l'allegato")?;
+    crate::validate_allowed_extension(&target, ALLOWED_ATTACHMENT_EXTENSIONS)?;
     if !target.exists() {
         return Err(
             "File non ancora sincronizzato su OneDrive o non trovato su questo PC. Riprova tra qualche secondo."
@@ -360,8 +411,7 @@ fn save_offer_attachment_inner(
     bytes: Vec<u8>,
     forbidden_dirs: &[PathBuf],
 ) -> Result<OfferAttachmentMeta, String> {
-    let canon_base = ensure_writable_base_dir(base_dir)?;
-    ensure_safe_base_dir_root(&canon_base, forbidden_dirs)?;
+    let canon_base = ensure_writable_base_dir(base_dir, forbidden_dirs)?;
     let safe_id = sanitize_offer_id(offer_id)?;
     let safe_name = sanitize_file_name(file_name);
     crate::validate_allowed_extension(Path::new(&safe_name), ALLOWED_ATTACHMENT_EXTENSIONS)?;
@@ -403,8 +453,7 @@ fn copy_offer_attachment_inner(
     source_path: &str,
     forbidden_dirs: &[PathBuf],
 ) -> Result<OfferAttachmentMeta, String> {
-    let canon_base = ensure_writable_base_dir(base_dir)?;
-    ensure_safe_base_dir_root(&canon_base, forbidden_dirs)?;
+    let canon_base = ensure_writable_base_dir(base_dir, forbidden_dirs)?;
     let trimmed_src = source_path.trim();
     if trimmed_src.is_empty() {
         return Err("Percorso sorgente mancante.".to_string());
@@ -584,6 +633,14 @@ pub fn read_offer_attachment_data_url(
     ensure_safe_base_dir_root(&canon_base, &app_forbidden_dirs(&app))?;
     let target = resolve_safe_relative_path(&base_dir, &relative_path)?;
     crate::validate_allowed_extension(&target, ALLOWED_ATTACHMENT_EXTENSIONS)?;
+    let meta = fs::metadata(&target).map_err(|e| format!("Impossibile leggere il file: {}", e))?;
+    if meta.len() > MAX_READ_ATTACHMENT_BYTES {
+        return Err(format!(
+            "Allegato troppo grande per l'anteprima ({} MB, limite {} MB).",
+            meta.len() / (1024 * 1024),
+            MAX_READ_ATTACHMENT_BYTES / (1024 * 1024)
+        ));
+    }
     let bytes = fs::read(&target).map_err(|e| format!("Impossibile leggere il file: {}", e))?;
     let mime = infer_mime_type(target.to_string_lossy().as_ref());
     let b64 = general_purpose::STANDARD.encode(bytes);
@@ -640,6 +697,7 @@ pub fn delete_offer_attachment(
     let canon_offer = ensure_offer_subdir(&canon_base, &safe_id, false)?;
     let target = canon_offer.join(file_part);
     ensure_not_symlink(&target, "l'allegato")?;
+    crate::validate_allowed_extension(&target, ALLOWED_ATTACHMENT_EXTENSIONS)?;
     if target.is_file() {
         let canon_target = fs::canonicalize(&target)
             .map_err(|e| format!("Impossibile accedere all'allegato: {e}"))?;
@@ -867,6 +925,29 @@ mod tests {
         )
         .expect("valid pdf outside forbidden dirs should copy");
         assert_eq!(copied.name, "catalogo.pdf");
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn ensure_safe_base_dir_blocks_system_subdirs_and_uncreated_forbidden_dirs() {
+        let root =
+            std::env::temp_dir().join(format!("last_offer_base_guard_test_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let app_cfg = root.join("app_cfg");
+        fs::create_dir_all(&app_cfg).unwrap();
+        let uncreated_inside_app_cfg = app_cfg.join("nested").join("attachments");
+
+        assert!(ensure_writable_base_dir(
+            &uncreated_inside_app_cfg.to_string_lossy(),
+            &[fs::canonicalize(&app_cfg).unwrap()],
+        )
+        .is_err());
+        assert!(!uncreated_inside_app_cfg.exists());
+
+        assert!(ensure_safe_base_dir_root(Path::new(r"C:\Program Files\SomeApp"), &[]).is_err());
+        assert!(ensure_safe_base_dir_root(Path::new(r"C:\ProgramData\SomeApp"), &[]).is_err());
+        assert!(ensure_safe_base_dir_root(Path::new(r"C:\Users"), &[]).is_err());
 
         let _ = fs::remove_dir_all(&root);
     }

@@ -34,15 +34,32 @@ CREATE UNIQUE INDEX IF NOT EXISTS last_unique_trash_quote_number ON public.preve
 
 CREATE OR REPLACE FUNCTION last_private.claim_written_quote_number()
 RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path = '' AS $$
+DECLARE
+  has_old boolean := (TG_OP = 'UPDATE' AND OLD.quote_number IS NOT NULL AND (OLD.anno IS DISTINCT FROM NEW.anno OR OLD.quote_number IS DISTINCT FROM NEW.quote_number));
+  has_new boolean := (NEW.quote_number IS NOT NULL);
+  lock_a integer;
+  lock_b integer;
 BEGIN
-  IF TG_OP = 'UPDATE' AND OLD.quote_number IS NOT NULL
-     AND (OLD.anno IS DISTINCT FROM NEW.anno OR OLD.quote_number IS DISTINCT FROM NEW.quote_number) THEN
+  IF has_old AND has_new AND OLD.anno IS DISTINCT FROM NEW.anno THEN
+    lock_a := LEAST(OLD.anno, NEW.anno);
+    lock_b := GREATEST(OLD.anno, NEW.anno);
+    PERFORM pg_advisory_xact_lock(162842178, lock_a);
+    PERFORM pg_advisory_xact_lock(162842178, lock_b);
+  ELSIF has_old THEN
     PERFORM pg_advisory_xact_lock(162842178, OLD.anno);
+  ELSIF has_new THEN
+    PERFORM pg_advisory_xact_lock(162842178, NEW.anno);
+  END IF;
+
+  IF has_old THEN
     DELETE FROM last_private.quote_number_claims
     WHERE anno = OLD.anno AND quote_number = OLD.quote_number AND quote_id = OLD.id::text;
   END IF;
-  IF NEW.quote_number IS NULL THEN RETURN NEW; END IF;
-  PERFORM pg_advisory_xact_lock(162842178, NEW.anno);
+  IF NOT has_new THEN RETURN NEW; END IF;
+
+  DELETE FROM last_private.quote_number_claims
+  WHERE anno = NEW.anno AND quote_id = NEW.id::text AND quote_number IS DISTINCT FROM NEW.quote_number;
+
   INSERT INTO last_private.quote_number_claims AS claims(anno,quote_number,quote_id)
     VALUES (NEW.anno,NEW.quote_number,NEW.id::text)
   ON CONFLICT (anno,quote_number) DO UPDATE SET quote_id=excluded.quote_id

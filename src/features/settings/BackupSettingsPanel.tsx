@@ -87,6 +87,7 @@ export const BackupSettingsPanel: React.FC = () => {
   const [showRawTables, setShowRawTables] = useState(false);
   const [clearOfflineQueuesOnDbRestore, setClearOfflineQueuesOnDbRestore] = useState(false);
   const [forceRestoreToCloudOnDbRestore, setForceRestoreToCloudOnDbRestore] = useState(true);
+  const [forceRestoreToCloudOnModularRestore, setForceRestoreToCloudOnModularRestore] = useState(false);
   const [dbRestoreScope, setDbRestoreScope] = useState<"full" | "partial">("full");
   const [dbPartialAreas, setDbPartialAreas] = useState<string[]>(["ddt"]);
 
@@ -181,6 +182,10 @@ export const BackupSettingsPanel: React.FC = () => {
 
   // Esecuzione pulizia FIFO 15 manuale
   const handleRunFifoCleanup = async () => {
+    if (!canManageBackups) {
+      setFeedback({ type: "error", message: "Solo gli amministratori possono gestire i backup." });
+      return;
+    }
     if (!config.folderPath) return;
     try {
       const deleted = await cleanOldBackups(config.folderPath, DEFAULT_MAX_HISTORY);
@@ -365,6 +370,7 @@ export const BackupSettingsPanel: React.FC = () => {
     setIsDatabaseRestore(insp.isDatabaseFile);
     setClearOfflineQueuesOnDbRestore(false);
     setForceRestoreToCloudOnDbRestore(true);
+    setForceRestoreToCloudOnModularRestore(false);
     setDbRestoreScope("full");
     setDbPartialAreas(["ddt"]);
     if (insp.isDatabaseFile) {
@@ -408,14 +414,22 @@ export const BackupSettingsPanel: React.FC = () => {
           }
           const partRes = await restorePartialDatabaseAreas(selectedBackupPath, dbPartialAreas);
           if (partRes.success) {
+            if (dbPartialAreas.includes("invoices")) {
+              const { getDatabase } = await import("@/shared/data-layer/database");
+              const db = await getDatabase();
+              await db.execute("DELETE FROM app_preferences WHERE key LIKE 'invoices_incremental_cursor:%'").catch(() => {});
+            }
+            let cloudRes: { ok: boolean; errors: string[] } | null = null;
             if (forceRestoreToCloudOnDbRestore) {
-              await forceRestoreCategoriesToCloud(dbPartialAreas).catch(console.warn);
+              cloudRes = await forceRestoreCategoriesToCloud(dbPartialAreas);
             }
             setFeedback({
-              type: "success",
-              message: forceRestoreToCloudOnDbRestore
+              type: cloudRes && !cloudRes.ok ? "error" : "success",
+              message: !forceRestoreToCloudOnDbRestore
+                ? `Ripristino parziale completato (${partRes.restoredRows} righe locali).`
+                : cloudRes?.ok
                 ? `Ripristino parziale completato (${partRes.restoredRows} righe) e applicato anche a Supabase!`
-                : `Ripristino parziale completato (${partRes.restoredRows} righe locali).`,
+                : `Ripristino parziale locale completato (${partRes.restoredRows} righe), ma riallineamento Supabase incompleto: ${cloudRes?.errors.join(" · ") || "errore"}`,
             });
             setInspectModalOpen(false);
             window.dispatchEvent(new CustomEvent("ddt-data-updated"));
@@ -466,17 +480,35 @@ export const BackupSettingsPanel: React.FC = () => {
           return;
         }
 
+        if (
+          forceRestoreToCloudOnModularRestore &&
+          !window.confirm(
+            "ATTENZIONE: stai per forzare anche su Supabase (e tutti gli altri PC) le categorie ripristinate da questo pacchetto modulare. Continuare?"
+          )
+        ) {
+          setIsRestoring(false);
+          return;
+        }
+
         const res = await restoreModularBackup(inspectedPkg, categoriesToRestore, restoreMode);
         if (res.success) {
-          if (forceRestoreToCloudOnDbRestore) {
-            await forceRestoreCategoriesToCloud(categoriesToRestore).catch(console.warn);
+          if (categoriesToRestore.includes("invoices")) {
+            const { getDatabase } = await import("@/shared/data-layer/database");
+            const db = await getDatabase();
+            await db.execute("DELETE FROM app_preferences WHERE key LIKE 'invoices_incremental_cursor:%'").catch(() => {});
+          }
+          let cloudRes: { ok: boolean; errors: string[] } | null = null;
+          if (forceRestoreToCloudOnModularRestore) {
+            cloudRes = await forceRestoreCategoriesToCloud(categoriesToRestore);
           }
           const totalRows = Object.values(res.restoredCounts).reduce((a, b) => a + b, 0);
           setFeedback({
-            type: "success",
-            message: forceRestoreToCloudOnDbRestore
+            type: cloudRes && !cloudRes.ok ? "error" : "success",
+            message: !forceRestoreToCloudOnModularRestore
+              ? `Ripristino completato con successo! Importati ${totalRows} record nelle aree selezionate.`
+              : cloudRes?.ok
               ? `Ripristino completato (${totalRows} record) e applicato anche a Supabase per le aree selezionate.`
-              : `Ripristino completato con successo! Importati ${totalRows} record nelle aree selezionate.`,
+              : `Ripristino locale completato (${totalRows} record), ma riallineamento Supabase incompleto: ${cloudRes?.errors.join(" · ") || "errore"}`,
           });
           setInspectModalOpen(false);
           const { clearCompanySettingsCache } = await import("./companySettingsRepository");
@@ -1177,6 +1209,18 @@ export const BackupSettingsPanel: React.FC = () => {
                       })}
                     </div>
                   </div>
+
+                  <label className="flex items-start gap-2 pt-1 text-[11px] text-amber-200 cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={forceRestoreToCloudOnModularRestore}
+                      onChange={(e) => setForceRestoreToCloudOnModularRestore(e.target.checked)}
+                      className="mt-0.5 accent-amber-500"
+                    />
+                    <span>
+                      <strong>Forza anche su Supabase (Cloud)</strong> — sovrascrive i dati cloud delle sole categorie selezionate con quelli di questo backup
+                    </span>
+                  </label>
                 </div>
               )}
             </div>

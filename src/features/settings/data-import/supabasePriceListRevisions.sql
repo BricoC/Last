@@ -26,8 +26,8 @@ GRANT SELECT ON public.listini_eliminazioni TO authenticated;
 DROP POLICY IF EXISTS "Last station gate" ON public.listini_eliminazioni;
 CREATE POLICY "Last station gate" ON public.listini_eliminazioni
   AS RESTRICTIVE FOR ALL TO authenticated
-  USING ((SELECT public.last_station_is_allowed()))
-  WITH CHECK ((SELECT public.last_station_is_allowed()));
+  USING ((SELECT public.last_require_station_access()))
+  WITH CHECK ((SELECT public.last_require_station_access()));
 DROP POLICY IF EXISTS "Last station sync" ON public.listini_eliminazioni;
 CREATE POLICY "Last station sync" ON public.listini_eliminazioni
   FOR SELECT TO authenticated

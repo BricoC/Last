@@ -109,6 +109,10 @@ pub(crate) struct StagedSnapshot {
 }
 
 impl StagedSnapshot {
+    pub(crate) fn path(&self) -> &Path {
+        &self.path
+    }
+
     pub(crate) fn new(target: &Path) -> Result<Self, String> {
         let parent = target
             .parent()
@@ -224,6 +228,11 @@ impl StagedSnapshot {
             ("ddt_pull_seen", "DELETE FROM ddt_pull_seen"),
             ("ddt_pull_state", "DELETE FROM ddt_pull_state"),
             ("price_list_pull_state", "DELETE FROM price_list_pull_state"),
+            (
+                "app_preferences",
+                "DELETE FROM app_preferences WHERE key LIKE 'invoices_incremental_cursor:%'",
+            ),
+            ("offline_outbox", "DELETE FROM offline_outbox"),
         ] {
             let exists: Option<i64> = sqlx::query_scalar(
                 "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = $1 LIMIT 1",
@@ -277,6 +286,9 @@ impl StagedSnapshot {
 
     pub(crate) async fn preserve_local_app_users(&self, active_db: &Path) -> Result<(), String> {
         if !active_db.try_exists().map_err(|error| error.to_string())? {
+            return Ok(());
+        }
+        if database_is_corrupt(active_db).await? {
             return Ok(());
         }
         let mut local_conn = open_database(active_db, true).await?;
@@ -521,6 +533,38 @@ impl StagedSnapshot {
     }
 }
 
+fn rotate_safety_backups(db_path: &Path, max_backups: usize) {
+    let Some(dir) = db_path.parent() else {
+        return;
+    };
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    let mut files: Vec<(PathBuf, std::time::SystemTime)> = entries
+        .flatten()
+        .filter_map(|entry| {
+            let path = entry.path();
+            let name = path.file_name()?.to_str()?;
+            if path.is_file()
+                && name.starts_with("LastData_pre_restore_safety_")
+                && name.ends_with(".db")
+            {
+                let mtime = entry
+                    .metadata()
+                    .and_then(|m| m.modified())
+                    .unwrap_or(std::time::SystemTime::UNIX_EPOCH);
+                Some((path, mtime))
+            } else {
+                None
+            }
+        })
+        .collect();
+    files.sort_by(|a, b| b.1.cmp(&a.1));
+    for (old_path, _) in files.into_iter().skip(max_backups) {
+        let _ = fs::remove_file(old_path);
+    }
+}
+
 pub(crate) async fn replace_active_database(
     db_path: &Path,
     stage: &StagedSnapshot,
@@ -540,6 +584,7 @@ pub(crate) async fn replace_active_database(
         active.close().await.map_err(|error| error.to_string())?;
         safety.validate(false).await?;
         safety.install(&safety_path)?;
+        rotate_safety_backups(db_path, 5);
     } else if has_sidecars(db_path)? {
         return stage.install_with_recovery_archive(db_path);
     }
@@ -815,6 +860,78 @@ mod tests {
                 .unwrap();
             verify.close().await.unwrap();
             assert_eq!(rows, vec![("u1".to_string(), 0)]);
+        });
+    }
+
+    #[test]
+    fn preserve_local_app_users_skips_corrupt_active_database() {
+        tauri::async_runtime::block_on(async {
+            let active_dir =
+                StagedSnapshot::new(&std::env::temp_dir().join("last-corrupt-users-test.db"))
+                    .unwrap();
+            fs::write(&active_dir.path, vec![0x5a; 4096]).unwrap();
+
+            let stage =
+                StagedSnapshot::new(&std::env::temp_dir().join("last-corrupt-stage.db")).unwrap();
+            let mut stage_conn = SqliteConnection::connect_with(
+                &SqliteConnectOptions::new()
+                    .filename(&stage.path)
+                    .create_if_missing(true),
+            )
+            .await
+            .unwrap();
+            sqlx::raw_sql("CREATE TABLE app_users (id TEXT PRIMARY KEY, name TEXT);")
+                .execute(&mut stage_conn)
+                .await
+                .unwrap();
+            stage_conn.close().await.unwrap();
+
+            stage
+                .preserve_local_app_users(&active_dir.path)
+                .await
+                .unwrap();
+        });
+    }
+
+    #[test]
+    fn clear_offline_queues_clears_outbox_and_invoice_cursors() {
+        tauri::async_runtime::block_on(async {
+            let stage =
+                StagedSnapshot::new(&std::env::temp_dir().join("last-clear-outbox.db")).unwrap();
+            let mut conn = SqliteConnection::connect_with(
+                &SqliteConnectOptions::new()
+                    .filename(&stage.path)
+                    .create_if_missing(true),
+            )
+            .await
+            .unwrap();
+            sqlx::raw_sql(
+                "CREATE TABLE offline_outbox (id INTEGER PRIMARY KEY, status TEXT);
+                 INSERT INTO offline_outbox VALUES (1, 'pending');
+                 CREATE TABLE app_preferences (key TEXT PRIMARY KEY, value TEXT, updated_at TEXT);
+                 INSERT INTO app_preferences VALUES ('invoices_incremental_cursor:https://a.supabase.co', '{}', '2026-01-01');
+                 INSERT INTO app_preferences VALUES ('other_pref', 'keep', '2026-01-01');",
+            )
+            .execute(&mut conn)
+            .await
+            .unwrap();
+            conn.close().await.unwrap();
+
+            stage.clear_offline_queues().await.unwrap();
+
+            let mut verify = open_database(&stage.path, true).await.unwrap();
+            let outbox_cnt: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM offline_outbox")
+                .fetch_one(&mut verify)
+                .await
+                .unwrap();
+            let remaining_prefs: Vec<String> =
+                sqlx::query_scalar("SELECT key FROM app_preferences")
+                    .fetch_all(&mut verify)
+                    .await
+                    .unwrap();
+            verify.close().await.unwrap();
+            assert_eq!(outbox_cnt, 0);
+            assert_eq!(remaining_prefs, vec!["other_pref".to_string()]);
         });
     }
 }

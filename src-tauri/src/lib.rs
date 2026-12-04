@@ -85,6 +85,25 @@ const ALLOWED_OUTPUT_EXTENSIONS: &[&str] = &[
 ];
 
 pub(crate) fn validate_allowed_extension(path: &Path, allowed: &[&str]) -> Result<(), String> {
+    let file_name_lower = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .map(|n| n.to_ascii_lowercase())
+        .unwrap_or_default();
+    if matches!(
+        file_name_lower.as_str(),
+        "supabase.local.json"
+            | "supabase.management.local.json"
+            | "supabase.management.local.bin"
+            | "supabase.monitor.local.bin"
+            | "supabase.session.local.bin"
+            | "supabase.session.dev.local.bin"
+            | "lastdata.db"
+            | "lastdata.db-wal"
+            | "lastdata.db-shm"
+    ) {
+        return Err("Accesso negato a file interno riservato".to_string());
+    }
     let ext = path
         .extension()
         .and_then(|e| e.to_str())
@@ -283,6 +302,25 @@ fn validate_allowed_file_path(
             _ => {}
         }
     }
+    let file_name_lower = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .map(|n| n.to_ascii_lowercase())
+        .unwrap_or_default();
+    if matches!(
+        file_name_lower.as_str(),
+        "supabase.local.json"
+            | "supabase.management.local.json"
+            | "supabase.management.local.bin"
+            | "supabase.monitor.local.bin"
+            | "supabase.session.local.bin"
+            | "supabase.session.dev.local.bin"
+            | "lastdata.db"
+            | "lastdata.db-wal"
+            | "lastdata.db-shm"
+    ) {
+        return Err("Accesso negato a file interno riservato".to_string());
+    }
     let ext = path
         .extension()
         .and_then(|e| e.to_str())
@@ -338,6 +376,37 @@ fn save_pdf_to_desktop(filename: String, bytes: Vec<u8>) -> Result<String, Strin
     save_file_to_desktop(filename, bytes)
 }
 
+fn write_unique_temp_file(
+    dir: &Path,
+    prefix: &str,
+    suffix: &str,
+    contents: &[u8],
+) -> Result<std::path::PathBuf, String> {
+    use std::io::Write;
+    let pid = std::process::id();
+    let ts = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    for attempt in 0..32u32 {
+        let path = dir.join(format!("{prefix}_{pid}_{ts}_{attempt}{suffix}"));
+        match fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&path)
+        {
+            Ok(mut file) => {
+                file.write_all(contents)
+                    .map_err(|e| format!("Errore scrittura file temporaneo: {e}"))?;
+                return Ok(path);
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(format!("Errore creazione file temporaneo: {e}")),
+        }
+    }
+    Err("Impossibile creare file temporaneo univoco".to_string())
+}
+
 struct TempFilesGuard(Vec<std::path::PathBuf>);
 
 impl Drop for TempFilesGuard {
@@ -357,15 +426,8 @@ fn print_ddt_silent(images_bytes: Vec<Vec<u8>>, copies: u32) -> Result<(), Strin
     let temp_dir = std::env::temp_dir();
     let mut guard = TempFilesGuard(Vec::new());
 
-    let timestamp = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_millis();
-
     for (i, img) in images_bytes.iter().enumerate() {
-        let file_path = temp_dir.join(format!("_ddt_print_{}_{}.png", timestamp, i));
-        fs::write(&file_path, img)
-            .map_err(|e| format!("Errore salvataggio immagine temporanea: {}", e))?;
+        let file_path = write_unique_temp_file(&temp_dir, &format!("_ddt_print_{i}"), ".png", img)?;
         guard.0.push(file_path);
     }
 
@@ -459,13 +521,12 @@ fn send_order_email(to: String, subject: String, body: String) -> Result<(), Str
     #[cfg(target_os = "windows")]
     {
         use base64::{engine::general_purpose, Engine as _};
-        let timestamp = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_millis();
-        let body_path = std::env::temp_dir().join(format!("_last_email_body_{timestamp}.html"));
-        fs::write(&body_path, body.as_bytes())
-            .map_err(|e| format!("Errore scrittura corpo email temporaneo: {e}"))?;
+        let body_path = write_unique_temp_file(
+            &std::env::temp_dir(),
+            "_last_email_body",
+            ".html",
+            body.as_bytes(),
+        )?;
         let _guard = TempFilesGuard(vec![body_path.clone()]);
 
         let to_b64 = general_purpose::STANDARD.encode(&to);
@@ -569,13 +630,12 @@ fn send_email_with_attachments(
     #[cfg(target_os = "windows")]
     {
         use base64::{engine::general_purpose, Engine as _};
-        let timestamp = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_millis();
-        let body_path = std::env::temp_dir().join(format!("_last_email_att_body_{timestamp}.html"));
-        fs::write(&body_path, body.as_bytes())
-            .map_err(|e| format!("Errore scrittura corpo email temporaneo: {e}"))?;
+        let body_path = write_unique_temp_file(
+            &std::env::temp_dir(),
+            "_last_email_att_body",
+            ".html",
+            body.as_bytes(),
+        )?;
         let _guard = TempFilesGuard(vec![body_path.clone()]);
 
         let to_b64 = general_purpose::STANDARD.encode(&to);
@@ -637,9 +697,20 @@ fn send_email_with_attachments(
 }
 
 #[tauri::command]
-fn copy_files_to_clipboard(paths: Vec<String>) -> Result<(), String> {
+fn copy_files_to_clipboard(app: tauri::AppHandle, paths: Vec<String>) -> Result<(), String> {
     if paths.is_empty() {
         return Ok(());
+    }
+    let mut forbidden_dirs = Vec::new();
+    for dir in [
+        app.path().app_config_dir().ok(),
+        app.path().app_data_dir().ok(),
+        app.path().app_local_data_dir().ok(),
+    ]
+    .into_iter()
+    .flatten()
+    {
+        forbidden_dirs.push(fs::canonicalize(&dir).unwrap_or(dir));
     }
     let mut validated_paths = Vec::with_capacity(paths.len());
     for raw in &paths {
@@ -649,6 +720,12 @@ fn copy_files_to_clipboard(paths: Vec<String>) -> Result<(), String> {
             );
         }
         let valid = validate_allowed_file_path(raw, ALLOWED_OUTPUT_EXTENSIONS, "clipboard")?;
+        if forbidden_dirs.iter().any(|dir| valid.starts_with(dir)) {
+            return Err(
+                "Percorso interno dell'applicazione non consentito per la copia negli appunti"
+                    .to_string(),
+            );
+        }
         validated_paths.push(strip_windows_verbatim_prefix(&valid));
     }
 

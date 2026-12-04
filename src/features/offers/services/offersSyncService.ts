@@ -378,8 +378,7 @@ export class OffersSyncService {
         const totalStable =
           initialRemoteTotal !== null &&
           latestRemoteTotal !== null &&
-          initialRemoteTotal === latestRemoteTotal &&
-          initialRemoteTotal === remoteList.length;
+          remoteList.length === initialRemoteTotal;
         if (totalStable && remoteIds.size === remoteList.length) {
           const localSynced = await db.select<{ id: string; supabase_id: number | null }[]>(
             `SELECT id, supabase_id FROM offers WHERE supabase_id IS NOT NULL AND sync_status = 'synced' AND project_url = $1`,

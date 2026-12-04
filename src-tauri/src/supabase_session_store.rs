@@ -9,7 +9,7 @@ const SESSION_FILE: &str = "supabase.session.dev.local.bin";
 const SESSION_FILE: &str = "supabase.session.local.bin";
 const MAX_SESSION_BYTES: u64 = 65_536;
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[derive(Clone, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StoredSupabaseSession {
     pub project_url: String,
@@ -18,6 +18,17 @@ pub struct StoredSupabaseSession {
     pub password: String,
     #[serde(default)]
     pub refresh_token: String,
+}
+
+impl std::fmt::Debug for StoredSupabaseSession {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("StoredSupabaseSession")
+            .field("project_url", &self.project_url)
+            .field("email", &self.email)
+            .field("password", &"[REDACTED]")
+            .field("refresh_token", &"[REDACTED]")
+            .finish()
+    }
 }
 
 fn session_path(app: &AppHandle) -> Result<PathBuf, String> {
@@ -256,6 +267,10 @@ mod tests {
         assert!(!String::from_utf8_lossy(&raw).contains("secret-station-password"));
         let loaded = read_session_from_path(&path).unwrap().unwrap();
         assert_eq!(loaded, original);
+        let debug_str = format!("{original:?}");
+        assert!(!debug_str.contains("secret-station-password"));
+        assert!(!debug_str.contains("rt-123"));
+        assert!(debug_str.contains("[REDACTED]"));
         let _ = fs::remove_dir_all(&dir);
     }
 }

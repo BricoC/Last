@@ -123,6 +123,9 @@ describe("NotesSyncService", () => {
 
     const delCall = calls.find((c) => c.method === "DELETE");
     expect(new URL(delCall!.url).searchParams.get("or")).toBe('(id.eq.77,local_id.eq."trash-1")');
+
+    const getCall = calls.find((c) => c.method === "GET");
+    expect(getCall?.url).toContain("order=id.asc");
   });
 
   it("ignora anche una copia cloud più recente quando la cancellazione fallisce", async () => {

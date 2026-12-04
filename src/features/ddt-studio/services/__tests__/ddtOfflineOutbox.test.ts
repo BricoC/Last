@@ -17,6 +17,7 @@ import { getDatabase } from "@/shared/data-layer/database";
 import {
   enqueueOutboxItem,
   getOutboxConflicts,
+  getOutboxSummary,
   listPendingOutboxItems,
   markOutboxItemConflict,
   markOutboxItemSynced,
@@ -147,5 +148,50 @@ describe("DDT offline_outbox & station policy", () => {
     await markOutboxItemSynced(conflicts[0].id);
     expect(await getOutboxConflicts("ddt")).toHaveLength(0);
     expect(await listPendingOutboxItems("ddt")).toHaveLength(0);
+  });
+
+  it("isolates pending outbox items and summary by active project_url", async () => {
+    await enqueueOutboxItem({
+      idempotencyKey: "ddt:projA:1",
+      entity: "ddt",
+      action: "update",
+      recordId: "doc-a",
+      payload: { id: "doc-a" },
+      projectUrl: "https://proj-a.supabase.local",
+    });
+    await enqueueOutboxItem({
+      idempotencyKey: "ddt:projB:1",
+      entity: "ddt",
+      action: "update",
+      recordId: "doc-b",
+      payload: { id: "doc-b" },
+      projectUrl: "https://proj-b.supabase.local",
+    });
+
+    const listA = await listPendingOutboxItems("ddt", "https://proj-a.supabase.local");
+    expect(listA.map((item) => item.record_id)).toEqual(["doc-a"]);
+
+    const summaryA = await getOutboxSummary("https://proj-a.supabase.local");
+    expect(summaryA.totalPending).toBe(1);
+    expect(summaryA.byEntity).toEqual([{ entity: "ddt", pending: 1, conflicts: 0 }]);
+  });
+
+  it("blocks createPlaceholderDdt and restoreDdt('new_number') offline on non-Banco workstations", async () => {
+    setCanIssueOfflineDdt(false);
+    await expect(ddtRepository.createPlaceholderDdt(2026, 99)).rejects.toThrow("solo la postazione Banco");
+
+    sqlite.prepare(`
+      INSERT INTO ddt_documents (
+        id, doc_number, year, series, doc_date, status, updated_at, updated_by,
+        client_name, transport_reason, account_or_balance, carriage_terms,
+        total_taxable_subunits, total_vat_subunits, total_document_subunits,
+        created_at, deleted_at, sync_status, project_url
+      ) VALUES (
+        'ddt-del-1', 5, 2026, '', '2026-12-04', 'confermato', '2026-12-04T09:00:00Z', 'Op',
+        'ROSSI SRL', 'Vendita', 'A', 'Franco', 0, 0, 0, '2026-12-04T09:00:00Z', '2026-12-04T10:00:00Z', 'synced', 'https://test.supabase.local'
+      )
+    `).run();
+
+    await expect(ddtRepository.restoreDdt("ddt-del-1", "new_number")).rejects.toThrow("solo la postazione Banco");
   });
 });

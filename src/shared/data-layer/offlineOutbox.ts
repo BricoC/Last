@@ -1,6 +1,7 @@
 import { getDatabase } from "./database";
 import {
   getLastKnownSupabaseProjectUrl,
+  matchesActiveSupabaseProject,
   normalizeSupabaseProjectUrl,
 } from "@/shared/services/supabaseConfigCache";
 
@@ -61,7 +62,24 @@ export async function enqueueOutboxItem(params: EnqueueOutboxParams): Promise<vo
   );
 }
 
-export async function listPendingOutboxItems(entity?: string): Promise<OfflineOutboxItem[]> {
+function resolveProjectScope(activeProjectUrl?: string | null): string | null {
+  return activeProjectUrl !== undefined
+    ? normalizeSupabaseProjectUrl(activeProjectUrl)
+    : getLastKnownSupabaseProjectUrl();
+}
+
+function matchesProjectScope(
+  recordProjectUrl: string | null | undefined,
+  activeProjectUrl: string | null,
+): boolean {
+  if (!activeProjectUrl || !recordProjectUrl) return true;
+  return matchesActiveSupabaseProject(recordProjectUrl, activeProjectUrl);
+}
+
+export async function listPendingOutboxItems(
+  entity?: string,
+  activeProjectUrl?: string | null,
+): Promise<OfflineOutboxItem[]> {
   const db = await getDatabase();
   const rows = entity
     ? await db.select<OfflineOutboxItem[]>(
@@ -71,10 +89,15 @@ export async function listPendingOutboxItems(entity?: string): Promise<OfflineOu
     : await db.select<OfflineOutboxItem[]>(
         `SELECT * FROM offline_outbox WHERE status = 'pending' ORDER BY id ASC`
       );
-  return Array.isArray(rows) ? rows : [];
+  if (!Array.isArray(rows)) return [];
+  const scope = resolveProjectScope(activeProjectUrl);
+  return rows.filter((row) => matchesProjectScope(row.project_url, scope));
 }
 
-export async function getOutboxConflicts(entity?: string): Promise<OfflineOutboxItem[]> {
+export async function getOutboxConflicts(
+  entity?: string,
+  activeProjectUrl?: string | null,
+): Promise<OfflineOutboxItem[]> {
   const db = await getDatabase();
   const rows = entity
     ? await db.select<OfflineOutboxItem[]>(
@@ -84,7 +107,23 @@ export async function getOutboxConflicts(entity?: string): Promise<OfflineOutbox
     : await db.select<OfflineOutboxItem[]>(
         `SELECT * FROM offline_outbox WHERE status = 'conflict' ORDER BY id ASC`
       );
-  return Array.isArray(rows) ? rows : [];
+  if (!Array.isArray(rows)) return [];
+  const scope = resolveProjectScope(activeProjectUrl);
+  return rows.filter((row) => matchesProjectScope(row.project_url, scope));
+}
+
+export async function getPendingOutboxMaxId(entity: string): Promise<number | undefined> {
+  try {
+    const db = await getDatabase();
+    const rows = await db.select<Array<{ max_id: number | null }>>(
+      `SELECT MAX(id) AS max_id FROM offline_outbox WHERE entity = $1 AND status = 'pending'`,
+      [entity]
+    );
+    const maxId = Array.isArray(rows) ? rows[0]?.max_id : null;
+    return typeof maxId === "number" && Number.isFinite(maxId) ? maxId : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 export async function markOutboxItemSynced(id: number): Promise<void> {
@@ -146,21 +185,37 @@ export function recordOutboxChange(
   }).catch(() => {});
 }
 
-export async function markOutboxEntitySynced(entity: string, recordId?: string): Promise<void> {
+export async function markOutboxEntitySynced(
+  entity: string,
+  recordId?: string,
+  maxId?: number,
+  activeProjectUrl?: string | null,
+): Promise<void> {
   try {
     const db = await getDatabase();
+    const scope = resolveProjectScope(activeProjectUrl);
     if (recordId) {
-      await db.execute(
-        `UPDATE offline_outbox SET status = 'synced', last_error = NULL, remote_snapshot_json = NULL
-         WHERE entity = $1 AND record_id = $2 AND status IN ('pending', 'conflict')`,
-        [entity, recordId]
-      );
+      const params: unknown[] = [entity, recordId];
+      let sql = `UPDATE offline_outbox SET status = 'synced', last_error = NULL, remote_snapshot_json = NULL
+         WHERE entity = $1 AND record_id = $2 AND status IN ('pending', 'conflict')`;
+      if (maxId !== undefined) {
+        params.push(maxId);
+        sql += ` AND id <= $${params.length}`;
+      }
+      await db.execute(sql, params);
     } else {
-      await db.execute(
-        `UPDATE offline_outbox SET status = 'synced', last_error = NULL, remote_snapshot_json = NULL
-         WHERE entity = $1 AND status = 'pending'`,
-        [entity]
-      );
+      const params: unknown[] = [entity];
+      let sql = `UPDATE offline_outbox SET status = 'synced', last_error = NULL, remote_snapshot_json = NULL
+         WHERE entity = $1 AND status = 'pending'`;
+      if (maxId !== undefined) {
+        params.push(maxId);
+        sql += ` AND id <= $${params.length}`;
+      }
+      if (scope) {
+        params.push(scope);
+        sql += ` AND (project_url IS NULL OR LOWER(RTRIM(TRIM(project_url), '/')) = $${params.length})`;
+      }
+      await db.execute(sql, params);
     }
   } catch {
     // Non-blocking in test mocks without offline_outbox table
@@ -179,24 +234,25 @@ export interface OutboxSummary {
   byEntity: OutboxEntitySummary[];
 }
 
-export async function getOutboxSummary(): Promise<OutboxSummary> {
+export async function getOutboxSummary(activeProjectUrl?: string | null): Promise<OutboxSummary> {
   try {
     const db = await getDatabase();
-    const rows = await db.select<Array<{ entity: string; status: string; cnt: number }>>(
-      `SELECT entity, status, COUNT(*) AS cnt
+    const rows = await db.select<Array<{ entity: string; status: string; project_url?: string | null; cnt?: number }>>(
+      `SELECT entity, status, project_url
        FROM offline_outbox
-       WHERE status IN ('pending', 'conflict')
-       GROUP BY entity, status`
+       WHERE status IN ('pending', 'conflict')`
     );
     if (!Array.isArray(rows)) {
       return { totalPending: 0, totalConflicts: 0, byEntity: [] };
     }
+    const scope = resolveProjectScope(activeProjectUrl);
     const map = new Map<string, OutboxEntitySummary>();
     let totalPending = 0;
     let totalConflicts = 0;
     for (const row of rows) {
+      if (!matchesProjectScope(row.project_url, scope)) continue;
       const entry = map.get(row.entity) ?? { entity: row.entity, pending: 0, conflicts: 0 };
-      const count = Number(row.cnt) || 0;
+      const count = row.cnt !== undefined ? Number(row.cnt) || 0 : 1;
       if (row.status === "pending") {
         entry.pending += count;
         totalPending += count;

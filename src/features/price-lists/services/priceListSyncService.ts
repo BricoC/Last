@@ -1,7 +1,7 @@
 import { priceListPullWrites, readPriceListPullState, reconcilePriceListId, type PriceListCloudTable } from "./priceListPullState";
 import { flushPendingCloudOperations, type PendingCloudOperation } from "@/shared/data-layer/pendingCloudOperations";
 import { supabaseFetch } from "@/shared/services/supabaseSession";
-import { normalizeSupabaseProjectUrl } from "@/shared/services/supabaseConfigCache";
+import { matchesActiveSupabaseProject, normalizeSupabaseProjectUrl } from "@/shared/services/supabaseConfigCache";
 import { invoke } from "@tauri-apps/api/core";
 import { getDatabase } from "@/shared/data-layer/database";
 import { applyLocalDatabaseBatch, type SqliteWrite } from "@/shared/data-layer/localDatabaseBatch";
@@ -797,8 +797,11 @@ export class PriceListSyncService {
           SELECT 1 FROM pending_cloud_operations AS pending
           WHERE pending.scope = '${table}' AND pending.record_id = active.id
         ) ORDER BY id`;
-      const general = await db.select<ListinoGeneraleRow[]>(pending("listino_generale"));
-      const clients = await db.select<ListinoClienteRow[]>(pending("listini_clienti"));
+      const activeProjectUrl = normalizeSupabaseProjectUrl((await getSupabaseCredentials()).projectUrl);
+      const general = (await db.select<Array<ListinoGeneraleRow & { project_url?: string | null }>>(pending("listino_generale")))
+        .filter((row) => !row.project_url || matchesActiveSupabaseProject(row.project_url, activeProjectUrl));
+      const clients = (await db.select<Array<ListinoClienteRow & { project_url?: string | null }>>(pending("listini_clienti")))
+        .filter((row) => !row.project_url || matchesActiveSupabaseProject(row.project_url, activeProjectUrl));
       const errors = new Set<string>();
       for (const row of general) {
         const result = await this.pushGeneralBatchToSupabase([row]);
@@ -844,23 +847,30 @@ export class PriceListSyncService {
       const genFields =
         "id,last_write_key,last_sync_revision,created_at,updated_at,cat,fornitore,codice_articolo,data,descrizione,descrizione_rich,um,perc_pub,prezzo_pubblico,perc_prof,prezzo_profess,perc_fatt,prezzo_fattura,prezzo_acquisto,aumento,r1,maga,r2,perc_iva,note";
 
-      const [rawGen, rawVar] = await Promise.all([
-        fetchChangedPriceList(creds, "listino_generale", genFields, cursor.get("listino_generale")),
-        fetchChangedPriceList(creds, "listini_vari", genFields, cursor.get("listini_vari")),
-      ]);
-
       const genCursor = cursor.get("listino_generale");
       const varCursor = cursor.get("listini_vari");
-      const genTombstones = genCursor && /^\d+$/.test(genCursor)
-        ? await this.fetchRemoteTombstoneDeletions(
-            creds, db, "listino_generale", "listino_generale", "gen_", genCursor, "listino_generale", rawGen
-          )
-        : { supported: false as const, writes: [] as SqliteWrite[], deletedCount: 0 };
-      const varTombstones = varCursor && /^\d+$/.test(varCursor)
-        ? await this.fetchRemoteTombstoneDeletions(
-            creds, db, "listini_vari", "listino_generale", "var_", varCursor, "listini_vari", rawVar
-          )
-        : { supported: false as const, writes: [] as SqliteWrite[], deletedCount: 0 };
+      const [genTombRaw, varTombRaw] = await Promise.all([
+        genCursor && /^\d+$/.test(genCursor)
+          ? this.fetchRemoteTombstonesRaw(creds, "listino_generale", "gen_", genCursor)
+          : Promise.resolve({ supported: false as const, maxTombstoneRevById: new Map<string, bigint>(), revisionRows: [] as Array<{ last_sync_revision: string | number }> }),
+        varCursor && /^\d+$/.test(varCursor)
+          ? this.fetchRemoteTombstonesRaw(creds, "listini_vari", "var_", varCursor)
+          : Promise.resolve({ supported: false as const, maxTombstoneRevById: new Map<string, bigint>(), revisionRows: [] as Array<{ last_sync_revision: string | number }> }),
+      ]);
+
+      const [rawGen, rawVar] = await Promise.all([
+        fetchChangedPriceList(creds, "listino_generale", genFields, genCursor),
+        fetchChangedPriceList(creds, "listini_vari", genFields, varCursor),
+      ]);
+
+      const [genTombstones, varTombstones] = await Promise.all([
+        genTombRaw.supported
+          ? this.buildRemoteTombstoneDeletes(creds, db, "listino_generale", "listino_generale", "gen_", genTombRaw, "listino_generale", rawGen)
+          : Promise.resolve({ supported: false as const, writes: [] as SqliteWrite[], deletedCount: 0 }),
+        varTombRaw.supported
+          ? this.buildRemoteTombstoneDeletes(creds, db, "listini_vari", "listino_generale", "var_", varTombRaw, "listini_vari", rawVar)
+          : Promise.resolve({ supported: false as const, writes: [] as SqliteWrite[], deletedCount: 0 }),
+      ]);
 
       if ((!rawGen || rawGen.length === 0) && (!rawVar || rawVar.length === 0)) {
         const batchWrites = [
@@ -947,7 +957,10 @@ export class PriceListSyncService {
         ...reconcileDownloadedRows("listino_generale", "gen_", rawGen),
         ...reconcileDownloadedRows("listino_generale", "var_", rawVar),
         ...priceListRepository.buildGeneralWrites(rowsToUpsert, "cloud"),
-        ...priceListPullWrites(creds.projectUrl, [["listino_generale", rawGen], ["listini_vari", rawVar]]),
+        ...priceListPullWrites(creds.projectUrl, [
+          ["listino_generale", [...rawGen, ...genTombRaw.revisionRows]],
+          ["listini_vari", [...rawVar, ...varTombRaw.revisionRows]],
+        ]),
         ...(genTombstones.supported ? genTombstones.writes : []),
         ...(varTombstones.supported ? varTombstones.writes : []),
       ]);
@@ -991,14 +1004,18 @@ export class PriceListSyncService {
       const db = await getDatabase();
 
       const cursor = await readPriceListPullState(creds.projectUrl);
+      const cliCursor = cursor.get("listini_clienti");
+      const cliTombRaw = cliCursor && /^\d+$/.test(cliCursor)
+        ? await this.fetchRemoteTombstonesRaw(creds, "listini_clienti", "cli_", cliCursor)
+        : { supported: false as const, maxTombstoneRevById: new Map<string, bigint>(), revisionRows: [] as Array<{ last_sync_revision: string | number }> };
+
       const rawClienti = await fetchChangedPriceList(
-        creds, "listini_clienti", CLIENT_SELECT_FIELDS, cursor.get("listini_clienti"),
+        creds, "listini_clienti", CLIENT_SELECT_FIELDS, cliCursor,
       );
 
-      const cliCursor = cursor.get("listini_clienti");
-      const cliTombstones = cliCursor && /^\d+$/.test(cliCursor)
-        ? await this.fetchRemoteTombstoneDeletions(
-            creds, db, "listini_clienti", "listini_clienti", "cli_", cliCursor, undefined, rawClienti
+      const cliTombstones = cliTombRaw.supported
+        ? await this.buildRemoteTombstoneDeletes(
+            creds, db, "listini_clienti", "listini_clienti", "cli_", cliTombRaw, undefined, rawClienti
           )
         : { supported: false as const, writes: [] as SqliteWrite[], deletedCount: 0 };
 
@@ -1020,7 +1037,9 @@ export class PriceListSyncService {
       await applyLocalDatabaseBatch([
         ...reconcileDownloadedRows("listini_clienti", "cli_", rawClienti),
         ...priceListRepository.buildClientWrites(rowsToUpsert, "cloud"),
-        ...priceListPullWrites(creds.projectUrl, [["listini_clienti", rawClienti]]),
+        ...priceListPullWrites(creds.projectUrl, [
+          ["listini_clienti", [...rawClienti, ...cliTombRaw.revisionRows]],
+        ]),
         ...(cliTombstones.supported ? cliTombstones.writes : []),
       ]);
 
@@ -1046,16 +1065,16 @@ export class PriceListSyncService {
    * il cursore in caso di errore di rete/HTTP transitorio, e filtra i record ricreati/ripristinati
    * la cui `last_sync_revision` è più recente del tombstone.
    */
-  private async fetchRemoteTombstoneDeletions(
+  private async fetchRemoteTombstonesRaw(
     creds: { projectUrl: string; anonKey: string },
-    db: Awaited<ReturnType<typeof getDatabase>>,
     cloudTable: PriceListCloudTable,
-    localTable: "listino_generale" | "listini_clienti",
     idPrefix: "gen_" | "var_" | "cli_",
     sinceRevision: string,
-    sourceTableFilter?: "listino_generale" | "listini_vari",
-    activeRows: Array<{ id?: string | number | null; last_sync_revision?: string | number | null }> = [],
-  ): Promise<{ supported: boolean; writes: SqliteWrite[]; deletedCount: number }> {
+  ): Promise<{
+    supported: boolean;
+    maxTombstoneRevById: Map<string, bigint>;
+    revisionRows: Array<{ last_sync_revision: string | number }>;
+  }> {
     let cursorRev = sinceRevision;
     const maxTombstoneRevById = new Map<string, bigint>();
     const revisionRows: Array<{ last_sync_revision: string | number }> = [];
@@ -1073,12 +1092,12 @@ export class PriceListSyncService {
       });
       if (!res.ok) {
         if (res.status === 404 || res.status === 400) {
-          return { supported: false, writes: [], deletedCount: 0 };
+          return { supported: false, maxTombstoneRevById, revisionRows };
         }
         throw new Error(`Errore fetch Supabase su listini_eliminazioni: HTTP ${res.status}`);
       }
       if (cursorRev === sinceRevision && !res.headers.get("content-range")) {
-        return { supported: false, writes: [], deletedCount: 0 };
+        return { supported: false, maxTombstoneRevById, revisionRows };
       }
       const page = (await res.json()) as Array<{ revision: string | number; row_id: string | number }>;
       if (!Array.isArray(page) || page.length === 0) break;
@@ -1097,6 +1116,23 @@ export class PriceListSyncService {
       if (page.length < PAGE_SIZE) break;
     }
 
+    return { supported: true, maxTombstoneRevById, revisionRows };
+  }
+
+  private async buildRemoteTombstoneDeletes(
+    creds: { projectUrl: string; anonKey: string },
+    db: Awaited<ReturnType<typeof getDatabase>>,
+    cloudTable: PriceListCloudTable,
+    localTable: "listino_generale" | "listini_clienti",
+    idPrefix: "gen_" | "var_" | "cli_",
+    tombRaw: {
+      maxTombstoneRevById: Map<string, bigint>;
+      revisionRows: Array<{ last_sync_revision: string | number }>;
+    },
+    sourceTableFilter?: "listino_generale" | "listini_vari",
+    activeRows: Array<{ id?: string | number | null; last_sync_revision?: string | number | null }> = [],
+  ): Promise<{ supported: boolean; writes: SqliteWrite[]; deletedCount: number }> {
+    const { maxTombstoneRevById, revisionRows } = tombRaw;
     if (maxTombstoneRevById.size === 0 && revisionRows.length === 0) {
       return { supported: true, writes: [], deletedCount: 0 };
     }
@@ -1146,7 +1182,7 @@ export class PriceListSyncService {
               params: [r.id, tombRev],
             };
       }),
-      ...priceListPullWrites(creds.projectUrl, [[cloudTable, revisionRows]]),
+      ...(activeRows.length === 0 ? priceListPullWrites(creds.projectUrl, [[cloudTable, revisionRows]]) : []),
     ];
     return { supported: true, writes, deletedCount: toDelete.length };
   }

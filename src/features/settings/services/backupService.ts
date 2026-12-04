@@ -819,7 +819,9 @@ export async function restorePartialDatabaseAreas(
   try {
     const tables = Array.from(
       new Set(
-        BACKUP_CATEGORIES.filter((c) => categoryIds.includes(c.id)).flatMap((c) => c.tables)
+        BACKUP_CATEGORIES.filter((c) => categoryIds.includes(c.id))
+          .flatMap((c) => c.tables)
+          .filter((table) => table !== "app_users")
       )
     );
     if (tables.length === 0) {
@@ -1046,9 +1048,10 @@ export async function restoreModularBackup(
         } else if (mode === "merge" && table === "supplier_invoice_items" && invoiceIdMap) {
           const oldInvId = Number(row.invoice_id);
           const mappedInvId = invoiceIdMap.get(oldInvId);
-          if (mappedInvId !== undefined) {
-            row.invoice_id = mappedInvId;
+          if (mappedInvId === undefined) {
+            continue;
           }
+          row.invoice_id = mappedInvId;
           nextInvoiceItemId += 1;
           row.id = nextInvoiceItemId;
         }

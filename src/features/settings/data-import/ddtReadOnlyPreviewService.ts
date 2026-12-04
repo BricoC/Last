@@ -201,7 +201,9 @@ export async function importAllReadableSupabaseDdts(projectUrl: string, anonKey:
   const result = await invoke<DdtImportResult>("import_supabase_ddt_into_local", {
     payload: { headers: importedHeaders, lines: mappedLines },
   });
-  if (projectUrlForImport && cursor !== "0") {
+  const hasUnresolvedIssues =
+    result.conflicts > 0 || result.orphanLines > 0 || result.lineIdConflicts > 0;
+  if (projectUrlForImport && cursor !== "0" && !hasUnresolvedIssues) {
     const db = await (await import("@/shared/data-layer/database")).getDatabase();
     await db.execute(
       `INSERT INTO ddt_pull_state (project_url, revision, initialized)

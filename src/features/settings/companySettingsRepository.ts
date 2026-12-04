@@ -39,6 +39,10 @@ export function clearCompanySettingsCache(): void {
   cachedCompanySettings = null;
 }
 
+if (typeof window !== "undefined") {
+  window.addEventListener("supabase-config-updated", clearCompanySettingsCache);
+}
+
 export const DEFAULT_COMPANY_SETTINGS: CompanySettingsInput = {
   business_name: "",
   address: "",

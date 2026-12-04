@@ -112,7 +112,7 @@ describe("Audit Remediation Regression Suite (AUD-01 .. AUD-08)", () => {
       VALUES (?, ?, ?, '', '', 0, 0, 'default', 'op', 'op', '2026-01-01T00:00:00Z', ?, 'synced', ?)
     `);
     const allRemote: Array<Record<string, unknown>> = [];
-    for (let i = 2500; i >= 1; i--) {
+    for (let i = 1; i <= 2500; i++) {
       const ts = new Date(Date.UTC(2026, 0, 1, 0, 0, i)).toISOString();
       insert.run(`note-${i}`, i, `Nota ${i}`, ts, projectUrl);
       allRemote.push({

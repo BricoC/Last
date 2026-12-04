@@ -224,24 +224,14 @@ export class NotesSyncService {
       const remoteById = new Map<number, RemoteNoteRow>();
       let pullOk = true;
       let pullErrorStatus: number | null = null;
-      let cursor: { updated_at: string | null; id: number } | null = null;
+      let lastId = 0;
       for (;;) {
         const pullUrl = new URL(
-          `/rest/v1/note?select=*&order=updated_at.desc,id.desc&limit=${PAGE_SIZE}`,
+          `/rest/v1/note?select=*&order=id.asc&limit=${PAGE_SIZE}`,
           creds.projectUrl
         );
-        if (cursor) {
-          if (cursor.updated_at) {
-            pullUrl.searchParams.set(
-              "or",
-              `(updated_at.lt.${cursor.updated_at},and(updated_at.eq.${cursor.updated_at},id.lt.${cursor.id}))`
-            );
-          } else {
-            pullUrl.searchParams.set(
-              "or",
-              `(and(updated_at.is.null,id.lt.${cursor.id}),updated_at.not.is.null)`
-            );
-          }
+        if (lastId > 0) {
+          pullUrl.searchParams.set("id", `gt.${lastId}`);
         }
         const pullRes = await supabaseFetch(pullUrl.toString(), {
           headers: {
@@ -259,17 +249,13 @@ export class NotesSyncService {
         for (const row of page) {
           if (typeof row?.id === "number") remoteById.set(row.id, row);
         }
-        const last = page[page.length - 1];
-        if (typeof last?.id !== "number") {
+        const tailId = Number(page[page.length - 1]?.id);
+        if (!Number.isFinite(tailId) || tailId <= lastId) {
           pullOk = false;
           break;
         }
-        cursor = { updated_at: last.updated_at ?? null, id: last.id };
-        const totalMatch = pullRes.headers.get("content-range")?.match(/\/(\d+)$/);
-        if (totalMatch) {
-          const remainingTotal = Number(totalMatch[1]);
-          if (page.length >= remainingTotal || page.length < PAGE_SIZE) break;
-        } else if (page.length < PAGE_SIZE) {
+        lastId = tailId;
+        if (page.length < PAGE_SIZE) {
           break;
         }
       }
@@ -343,7 +329,7 @@ export class NotesSyncService {
                   updated_by = $9,
                   updated_at = $10,
                   project_url = COALESCE(project_url, $12)
-                WHERE id = $11 AND sync_status = 'synced' AND (updated_at IS NULL OR updated_at <= $10)`,
+                WHERE id = $11 AND sync_status = 'synced' AND (updated_at IS NULL OR julianday(updated_at) IS NULL OR julianday($10) IS NULL OR julianday(updated_at) <= julianday($10))`,
                 [
                   rem.id,
                   rem.title || "Nuova Nota",
@@ -362,9 +348,9 @@ export class NotesSyncService {
             }
           }
 
-          // Riconcilia le note synced eliminate da un altro PC
+          // Riconcilia le note synced eliminate da un altro PC (solo per il progetto attivo, mai note legacy senza project_url)
           const localSynced = await db.select<Array<{ id: string; supabase_id: number | null }>>(
-            `SELECT id, supabase_id FROM notes WHERE supabase_id IS NOT NULL AND sync_status = 'synced' AND (project_url = $1 OR project_url IS NULL)`,
+            `SELECT id, supabase_id FROM notes WHERE supabase_id IS NOT NULL AND sync_status = 'synced' AND project_url = $1`,
             [activeProjectUrl]
           );
           for (const loc of Array.isArray(localSynced) ? localSynced : []) {

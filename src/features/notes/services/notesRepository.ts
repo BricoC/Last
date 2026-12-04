@@ -217,7 +217,7 @@ export class NotesRepository {
       { sql: "DELETE FROM note_deletions WHERE id = $1", params: [id] },
       { sql: "DELETE FROM notes_trash WHERE id = $1", params: [id] },
     ]);
-    recordOutboxChange("note", "delete", id, { id }, null, activeProjectUrl);
+    recordOutboxChange("note", "update", id, { id, restored: true }, nowIso, activeProjectUrl);
     void notesSyncService.sync().catch(() => {});
 
     return {

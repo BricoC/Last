@@ -73,31 +73,42 @@ async fn apply_migration(
         .begin_with("BEGIN IMMEDIATE")
         .await
         .map_err(|error| error.to_string())?;
-    // Another application instance may have migrated since the initial read.
-    let applied: bool =
-        sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM schema_migrations WHERE version = $1)")
+    let outcome = async {
+        // Another application instance may have migrated since the initial read.
+        let applied: bool =
+            sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM schema_migrations WHERE version = $1)")
+                .bind(migration.version)
+                .fetch_one(&mut *transaction)
+                .await
+                .map_err(|error| error.to_string())?;
+        if !applied {
+            for step in migration.steps {
+                apply_migration_step(&mut transaction, step).await?;
+            }
+            sqlx::query(
+                "INSERT INTO schema_migrations (version, name, applied_at)
+                 VALUES ($1, $2, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))",
+            )
             .bind(migration.version)
-            .fetch_one(&mut *transaction)
+            .bind(migration.name)
+            .execute(&mut *transaction)
             .await
             .map_err(|error| error.to_string())?;
-    if !applied {
-        for step in migration.steps {
-            apply_migration_step(&mut transaction, step).await?;
         }
-        sqlx::query(
-            "INSERT INTO schema_migrations (version, name, applied_at)
-             VALUES ($1, $2, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))",
-        )
-        .bind(migration.version)
-        .bind(migration.name)
-        .execute(&mut *transaction)
-        .await
-        .map_err(|error| error.to_string())?;
+        Ok::<(), String>(())
     }
-    transaction
-        .commit()
-        .await
-        .map_err(|error| error.to_string())
+    .await;
+
+    match outcome {
+        Ok(()) => transaction
+            .commit()
+            .await
+            .map_err(|error| error.to_string()),
+        Err(error) => {
+            let _ = transaction.rollback().await;
+            Err(error)
+        }
+    }
 }
 
 async fn apply_migration_step(

@@ -211,4 +211,32 @@ describe("OrderSupabaseService - cleanId & Offline Queue", () => {
     ]);
   });
 
+  it("attende il flush già in corso in processOfflineQueue(true) invece di restituire 0", async () => {
+    const service = new OrderSupabaseService();
+    (globalThis.navigator as { onLine: boolean }).onLine = false;
+    await service.saveOrder(draft, true);
+    (globalThis.navigator as { onLine: boolean }).onLine = true;
+
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    const upsert = vi.fn(([row]: Array<Record<string, unknown>>) => ({
+      select: async () => {
+        await gate;
+        return { data: [row], error: null };
+      },
+    }));
+    vi.spyOn(service, "getClient").mockResolvedValue({
+      from: () => ({ upsert }),
+    } as never);
+
+    const p1 = service.processOfflineQueue();
+    await vi.waitFor(() => expect(upsert).toHaveBeenCalledTimes(1));
+    const p2 = service.processOfflineQueue(true);
+    release();
+
+    const [r1, r2] = await Promise.all([p1, p2]);
+    expect(r1).toBe(1);
+    expect(r2).toBe(1);
+  });
+
 });

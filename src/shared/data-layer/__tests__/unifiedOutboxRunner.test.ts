@@ -3,7 +3,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vites
 import type { buildMigrationPlan } from "../migrationPlan";
 import { migrationTestDatabase } from "./migrationTestDatabase";
 
-const { invoke, get, pushPendingDdts, syncNotes, syncClients, processOrders, syncOffers, retryQuotes } =
+const { invoke, get, pushPendingDdts, syncNotes, syncClients, processOrders, getLastOrderFailure, syncOffers, retryQuotes } =
   vi.hoisted(() => ({
     invoke: vi.fn(),
     get: vi.fn(),
@@ -11,6 +11,7 @@ const { invoke, get, pushPendingDdts, syncNotes, syncClients, processOrders, syn
     syncNotes: vi.fn(),
     syncClients: vi.fn(),
     processOrders: vi.fn(),
+    getLastOrderFailure: vi.fn(),
     syncOffers: vi.fn(),
     retryQuotes: vi.fn(),
   }));
@@ -27,7 +28,10 @@ vi.mock("@/features/clients/services/clientSyncService", () => ({
   clientSyncService: { syncPendingClientsToSupabase: syncClients },
 }));
 vi.mock("@/features/orders/services/orderSupabaseService", () => ({
-  orderSupabaseService: { processOfflineQueue: processOrders },
+  orderSupabaseService: {
+    processOfflineQueue: processOrders,
+    getLastQueueFailure: getLastOrderFailure,
+  },
 }));
 vi.mock("@/features/offers/services/offersSyncService", () => ({
   offersSyncService: { sync: syncOffers },
@@ -76,6 +80,7 @@ describe("unifiedOutboxRunner", () => {
     syncNotes.mockResolvedValue({ success: true });
     syncClients.mockResolvedValue({ pushed: 1, deleted: 0 });
     processOrders.mockResolvedValue(1);
+    getLastOrderFailure.mockReturnValue(null);
     syncOffers.mockResolvedValue({ success: true });
     retryQuotes.mockResolvedValue(undefined);
   });
@@ -137,5 +142,23 @@ describe("unifiedOutboxRunner", () => {
     expect(flush.results.offer).toBe("error");
     expect(flush.summaryAfter.totalPending).toBe(1);
     expect(flush.summaryAfter.byEntity[0].entity).toBe("offer");
+  });
+
+  it("keeps order outbox items pending when processOfflineQueue records a failure without throwing", async () => {
+    await enqueueOutboxItem({
+      idempotencyKey: "order:fail:1",
+      entity: "order",
+      action: "update",
+      recordId: "ord-1",
+      payload: { id: "ord-1" },
+      projectUrl: "https://test.supabase.local",
+    });
+    processOrders.mockResolvedValue(0);
+    getLastOrderFailure.mockReturnValue("2 operazioni ordini non confermate su Supabase");
+
+    const flush = await flushAllPendingOutbox();
+    expect(flush.results.order).toBe("error");
+    expect(flush.summaryAfter.totalPending).toBe(1);
+    expect(flush.summaryAfter.byEntity[0].entity).toBe("order");
   });
 });

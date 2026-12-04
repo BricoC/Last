@@ -414,6 +414,7 @@ export class DdtRepository {
 
     // 2. Ripristino forzato con Assegnazione Nuovo Numero
     if (mode === "new_number") {
+      await this.assertCanAssignDdtNumber();
       const nextNum = await this.getNextDocNumberWithCloud(doc.year);
       await applyLocalDatabaseBatch([
         {
@@ -536,6 +537,7 @@ export class DdtRepository {
    * Crea un DDT segnaposto (annullato) per colmare un numero saltato in archivio.
    */
   public async createPlaceholderDdt(year: number, docNumber: number): Promise<DdtDocument> {
+    await this.assertCanAssignDdtNumber();
     const todayIso = new Date().toISOString().split("T")[0];
     return this.saveDocumentInternal(
       {
@@ -574,6 +576,17 @@ export class DdtRepository {
     return Math.max(localNext, remoteMax + 1);
   }
 
+  private async assertCanAssignDdtNumber(): Promise<void> {
+    if (!canIssueOfflineDdt()) {
+      const reachable = !isBrowserOffline() && (await ddtCloudPushService.isCloudReachable());
+      if (!reachable) {
+        throw new Error(
+          "Offline o Cloud non raggiungibile: solo la postazione Banco può emettere nuovi numeri DDT."
+        );
+      }
+    }
+  }
+
   private async saveDocumentInternal(
     ddt: Partial<DdtDocument>,
     items: Partial<DdtItem>[],
@@ -589,13 +602,8 @@ export class DdtRepository {
     const isNewEmission = isEmission && status !== "confermato" && status !== "annullato";
 
     if (isEmission) {
-      if (isNewEmission && !canIssueOfflineDdt()) {
-        const reachable = !isBrowserOffline() && (await ddtCloudPushService.isCloudReachable());
-        if (!reachable) {
-          throw new Error(
-            "Offline o Cloud non raggiungibile: solo la postazione Banco può emettere nuovi numeri DDT."
-          );
-        }
+      if (isNewEmission) {
+        await this.assertCanAssignDdtNumber();
       }
       status = "confermato";
       if (isNewEmission) {

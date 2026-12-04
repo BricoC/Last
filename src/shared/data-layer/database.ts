@@ -650,6 +650,14 @@ const MIGRATIONS: Migration[] = [
       await migrateOfflineOutboxSchemaV50(db);
     },
   },
+  {
+    version: 51,
+    name: "add_project_url_to_price_lists_v51",
+    up: async (db) => {
+      await db.addColumnIfMissing("listino_generale", "project_url", "TEXT");
+      await db.addColumnIfMissing("listini_clienti", "project_url", "TEXT");
+    },
+  },
 ];
 
 const BUSY_RETRY_DELAYS_MS = [150, 300, 600, 1200, 2000];

@@ -136,7 +136,9 @@ async function persistStationSession(
 ): Promise<void> {
   await invoke("save_supabase_station_session", {
     session: { projectUrl, email, password: "", refreshToken },
-  }).catch(() => {});
+  }).catch((err) => {
+    console.warn("[supabaseSession] Impossibile salvare la sessione DPAPI:", err);
+  });
 }
 
 async function activateConnection(
@@ -259,6 +261,15 @@ export async function restoreSupabaseSession(): Promise<boolean> {
           session = signedIn.data.session;
           resolvedEmail = signedIn.data.user?.email ?? saved.email;
           shouldPersistRefresh = true;
+        } else if (signedIn.error && (signedIn.error.status === 400 || signedIn.error.status === 401)) {
+          await invoke("save_supabase_station_session", {
+            session: {
+              projectUrl: saved.projectUrl,
+              email: saved.email,
+              password: "",
+              refreshToken: saved.refreshToken ?? "",
+            },
+          }).catch(() => {});
         }
       }
 

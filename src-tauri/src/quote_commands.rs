@@ -105,7 +105,7 @@ pub async fn convert_quote_to_ddt_transaction(
         }
         let updated = sqlx::query(
             "UPDATE quotes SET status = 'confermato', converted_ddt_id = ?, updated_at = ?, updated_by = ?, sync_status = 'pending'
-             WHERE id = ? AND deleted_at IS NULL",
+             WHERE id = ? AND deleted_at IS NULL AND converted_ddt_id IS NULL",
         )
         .bind(&ddt_id)
         .bind(&updated_at)
@@ -115,7 +115,7 @@ pub async fn convert_quote_to_ddt_transaction(
         .await
         .map_err(|error| error.to_string())?;
         if updated.rows_affected() == 0 {
-            return Err("Preventivo non attivo".to_string());
+            return Err("Preventivo non attivo o già convertito in DDT".to_string());
         }
         Ok::<(), String>(())
     }

@@ -90,10 +90,11 @@ impl DbPool {
                 let app_path = _app
                     .path()
                     .app_config_dir()
-                    .expect("No App config path was found!");
+                    .map_err(|e| crate::Error::InvalidDbUrl(format!("app config dir unavailable: {e}")))?;
 
                 if _auto_create {
-                    create_dir_all(&app_path).expect("Couldn't create app config dir");
+                    create_dir_all(&app_path)
+                        .map_err(|e| crate::Error::Sql(sqlx::Error::Io(e)))?;
                 }
 
                 let db_url = &checked_path_mapper(app_path, conn_url)?;
@@ -167,7 +168,11 @@ impl DbPool {
                     } else if value.is_string() {
                         query = query.bind(value.as_str().unwrap().to_owned())
                     } else if let Some(number) = value.as_number() {
-                        query = query.bind(number.as_f64().unwrap_or_default())
+                        if let Some(int_val) = number.as_i64() {
+                            query = query.bind(int_val);
+                        } else {
+                            query = query.bind(number.as_f64().unwrap_or_default());
+                        }
                     } else {
                         query = query.bind(value);
                     }
@@ -187,7 +192,11 @@ impl DbPool {
                     } else if value.is_string() {
                         query = query.bind(value.as_str().unwrap().to_owned())
                     } else if let Some(number) = value.as_number() {
-                        query = query.bind(number.as_f64().unwrap_or_default())
+                        if let Some(int_val) = number.as_i64() {
+                            query = query.bind(int_val);
+                        } else {
+                            query = query.bind(number.as_f64().unwrap_or_default());
+                        }
                     } else {
                         query = query.bind(value);
                     }
@@ -207,7 +216,11 @@ impl DbPool {
                     } else if value.is_string() {
                         query = query.bind(value.as_str().unwrap().to_owned())
                     } else if let Some(number) = value.as_number() {
-                        query = query.bind(number.as_f64().unwrap_or_default())
+                        if let Some(int_val) = number.as_i64() {
+                            query = query.bind(int_val);
+                        } else {
+                            query = query.bind(number.as_f64().unwrap_or_default());
+                        }
                     } else {
                         query = query.bind(value);
                     }
@@ -235,7 +248,11 @@ impl DbPool {
                     } else if value.is_string() {
                         query = query.bind(value.as_str().unwrap().to_owned())
                     } else if let Some(number) = value.as_number() {
-                        query = query.bind(number.as_f64().unwrap_or_default())
+                        if let Some(int_val) = number.as_i64() {
+                            query = query.bind(int_val);
+                        } else {
+                            query = query.bind(number.as_f64().unwrap_or_default());
+                        }
                     } else {
                         query = query.bind(value);
                     }
@@ -265,7 +282,11 @@ impl DbPool {
                     } else if value.is_string() {
                         query = query.bind(value.as_str().unwrap().to_owned())
                     } else if let Some(number) = value.as_number() {
-                        query = query.bind(number.as_f64().unwrap_or_default())
+                        if let Some(int_val) = number.as_i64() {
+                            query = query.bind(int_val);
+                        } else {
+                            query = query.bind(number.as_f64().unwrap_or_default());
+                        }
                     } else {
                         query = query.bind(value);
                     }
@@ -295,7 +316,11 @@ impl DbPool {
                     } else if value.is_string() {
                         query = query.bind(value.as_str().unwrap().to_owned())
                     } else if let Some(number) = value.as_number() {
-                        query = query.bind(number.as_f64().unwrap_or_default())
+                        if let Some(int_val) = number.as_i64() {
+                            query = query.bind(int_val);
+                        } else {
+                            query = query.bind(number.as_f64().unwrap_or_default());
+                        }
                     } else {
                         query = query.bind(value);
                     }

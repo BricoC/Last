@@ -261,13 +261,11 @@ export function App() {
       const delayMs = wsActive ? 300_000 : 60_000;
       adaptiveTimer = window.setTimeout(() => {
         if (disposed) return;
-        if (!isSupabaseRealtimeConnected()) {
-          runQuickSync();
-          if (getSupabaseSessionEmail() && navigator.onLine) {
-            void import("@/shared/data-layer/unifiedOutboxRunner")
-              .then(({ flushAllPendingOutbox }) => flushAllPendingOutbox())
-              .catch(console.warn);
-          }
+        runQuickSync();
+        if (getSupabaseSessionEmail() && navigator.onLine) {
+          void import("@/shared/data-layer/unifiedOutboxRunner")
+            .then(({ flushAllPendingOutbox }) => flushAllPendingOutbox())
+            .catch(console.warn);
         }
         scheduleAdaptiveSync();
       }, delayMs);

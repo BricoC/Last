@@ -8,7 +8,8 @@
     "core:window:allow-destroy",
     "core:window:allow-close",
     "opener:default",
-    "sql:default",
+    "sql:allow-select",
+    "sql:allow-close",
     "sql:allow-execute"
   ]
 }

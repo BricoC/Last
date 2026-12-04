@@ -1,6 +1,14 @@
 use serde::{Deserialize, Serialize};
-use std::{fs, path::PathBuf, sync::Mutex, time::Duration};
+use std::{fs, io::Write, path::Path, path::PathBuf, sync::Mutex, time::Duration};
 use tauri::{AppHandle, Manager};
+
+fn write_atomic_synced(tmp_path: &Path, dest_path: &Path, data: &[u8]) -> std::io::Result<()> {
+    let mut file = fs::File::create(tmp_path)?;
+    file.write_all(data)?;
+    file.sync_all()?;
+    drop(file);
+    fs::rename(tmp_path, dest_path)
+}
 
 static MGMT_LOCK: Mutex<()> = Mutex::new(());
 const MGMT_CONFIG_FILE: &str = "supabase.management.local.bin";
@@ -82,9 +90,12 @@ fn read_mgmt_config(app: &AppHandle) -> Result<SupabaseManagementConfig, String>
     }
     match fs::read(&path) {
         Ok(bytes) => {
-            let plain = crate::supabase_session_store::dpapi::unprotect(&bytes)?;
-            serde_json::from_slice(&plain)
-                .map_err(|_| "Configurazione token Management non valida".to_string())
+            let mut plain = crate::supabase_session_store::dpapi::unprotect(&bytes)?;
+            let parsed = serde_json::from_slice(&plain)
+                .map_err(|_| "Configurazione token Management non valida".to_string());
+            plain.fill(0);
+            std::hint::black_box(plain.as_slice());
+            parsed
         }
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
             let legacy_path = legacy_mgmt_config_path(app)?;
@@ -99,15 +110,16 @@ fn read_mgmt_config(app: &AppHandle) -> Result<SupabaseManagementConfig, String>
             };
             let config: SupabaseManagementConfig = serde_json::from_reader(file)
                 .map_err(|_| "Configurazione token Management non valida".to_string())?;
-            if let Ok(plain) = serde_json::to_vec(&config) {
-                if let Ok(protected) = crate::supabase_session_store::dpapi::protect(&plain) {
+            if let Ok(mut plain) = serde_json::to_vec(&config) {
+                let protected_res = crate::supabase_session_store::dpapi::protect(&plain);
+                plain.fill(0);
+                std::hint::black_box(plain.as_slice());
+                if let Ok(protected) = protected_res {
                     if let Some(parent) = path.parent() {
                         let _ = fs::create_dir_all(parent);
                     }
                     let tmp_path = path.with_extension("bin.tmp");
-                    if fs::write(&tmp_path, &protected).is_ok()
-                        && fs::rename(&tmp_path, &path).is_ok()
-                    {
+                    if write_atomic_synced(&tmp_path, &path, &protected).is_ok() {
                         let _ = fs::remove_file(&legacy_path);
                     } else {
                         let _ = fs::remove_file(&tmp_path);
@@ -209,12 +221,17 @@ pub fn save_supabase_management_config(
     let path = mgmt_config_path(&app)?;
     let dir = path.parent().ok_or("Cartella configurazione non valida")?;
     fs::create_dir_all(dir).map_err(|_| "Impossibile creare la cartella configurazione")?;
-    let bytes = serde_json::to_vec(&normalized)
+    let mut bytes = serde_json::to_vec(&normalized)
         .map_err(|_| "Impossibile serializzare la configurazione")?;
-    let encrypted = crate::supabase_session_store::dpapi::protect(&bytes)?;
+    let encrypted_res = crate::supabase_session_store::dpapi::protect(&bytes);
+    bytes.fill(0);
+    std::hint::black_box(bytes.as_slice());
+    let encrypted = encrypted_res?;
     let tmp = path.with_extension("bin.tmp");
-    fs::write(&tmp, encrypted).map_err(|_| "Impossibile scrivere il file token")?;
-    fs::rename(&tmp, &path).map_err(|_| "Impossibile aggiornare il file token")?;
+    if let Err(err) = write_atomic_synced(&tmp, &path, &encrypted) {
+        let _ = fs::remove_file(&tmp);
+        return Err(format!("Impossibile aggiornare il file token: {err}"));
+    }
     if let Ok(legacy_path) = legacy_mgmt_config_path(&app) {
         let _ = fs::remove_file(legacy_path);
     }

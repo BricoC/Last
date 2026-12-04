@@ -4,11 +4,13 @@ import { applyLocalDatabaseBatch, type SqliteWrite } from "@/shared/data-layer/l
 import { getDatabase } from "@/shared/data-layer/database";
 import {
   listPendingOutboxItems,
+  markOutboxEntitySynced,
   markOutboxItemConflict,
   markOutboxItemRetryError,
   markOutboxItemSynced,
 } from "@/shared/data-layer/offlineOutbox";
 import {
+  getLastKnownSupabaseProjectUrl,
   matchesActiveSupabaseProject,
   normalizeSupabaseProjectUrl,
 } from "@/shared/services/supabaseConfigCache";
@@ -114,8 +116,20 @@ class DdtCloudPushService {
    */
   public async isCloudReachable(timeoutMs = 2000): Promise<boolean> {
     if (typeof navigator !== "undefined" && navigator.onLine === false) return false;
-    const creds = await this.getCredentials();
-    if (!creds) return true;
+    let status: ConfigStatus | null = null;
+    try {
+      status = await invoke<ConfigStatus>("load_supabase_config");
+    } catch {
+      return false;
+    }
+    if (!status?.config?.projectUrl || !status?.config?.anonKey) {
+      // Se un progetto Supabase era noto ma la config non è ora disponibile, non assumere raggiungibilità.
+      return !getLastKnownSupabaseProjectUrl();
+    }
+    const creds = {
+      projectUrl: status.config.projectUrl.trim().replace(/\/$/, ""),
+      anonKey: status.config.anonKey.trim(),
+    };
     try {
       const url = new URL("/rest/v1/ddt", creds.projectUrl);
       url.searchParams.set("select", "id");
@@ -654,8 +668,11 @@ class DdtCloudPushService {
 
     if (resolution === "keep-local") {
       const res = await this.upsertSingleDdt(creds, docs[0], false, true);
-      if (res.success && typeof window !== "undefined") {
-        window.dispatchEvent(new CustomEvent("ddt-data-updated"));
+      if (res.success) {
+        await markOutboxEntitySynced("ddt", docId);
+        if (typeof window !== "undefined") {
+          window.dispatchEvent(new CustomEvent("ddt-data-updated"));
+        }
       }
       return res;
     }
@@ -676,6 +693,7 @@ class DdtCloudPushService {
         resetCloudRestore: true,
         applyDocumentIdentity: true,
       });
+    await markOutboxEntitySynced("ddt", docId);
     if (typeof window !== "undefined") {
       window.dispatchEvent(new CustomEvent("ddt-data-updated"));
     }
@@ -840,6 +858,7 @@ class DdtCloudPushService {
     try {
       const db = await getDatabase();
       const handledDocIds = new Set<string>();
+      const failedDocErrors = new Map<string, { error: string; conflicts?: unknown[] }>();
 
       const pendingDocs = await db.select<LocalDdtRow[]>(
         `SELECT * FROM ddt_documents
@@ -859,6 +878,7 @@ class DdtCloudPushService {
             deleted++;
             handledDocIds.add(doc.id);
           } else {
+            failedDocErrors.set(doc.id, { error: "Eliminazione cloud non riuscita" });
             errors++;
           }
         } else {
@@ -868,13 +888,17 @@ class DdtCloudPushService {
             handledDocIds.add(doc.id);
           } else {
             console.warn(`[DdtPush] Push fallito per DDT ${doc.doc_number}/${doc.year}:`, res.error);
+            failedDocErrors.set(doc.id, {
+              error: res.error || "Errore push DDT",
+              conflicts: res.conflicts,
+            });
             errors++;
           }
         }
       }
 
       // Allinea eventuali voci in coda FIFO offline_outbox per DDT
-      const outboxItems = await listPendingOutboxItems("ddt").catch(() => []);
+      const outboxItems = await listPendingOutboxItems("ddt", creds.projectUrl).catch(() => []);
       for (const outboxItem of outboxItems) {
         if (outboxItem.project_url && !matchesActiveSupabaseProject(outboxItem.project_url, creds.projectUrl)) {
           continue;
@@ -882,6 +906,15 @@ class DdtCloudPushService {
         if (handledDocIds.has(outboxItem.record_id)) {
           await markOutboxItemSynced(outboxItem.id);
           continue;
+        }
+        const priorFailure = failedDocErrors.get(outboxItem.record_id);
+        if (priorFailure) {
+          if (priorFailure.conflicts && priorFailure.conflicts.length > 0) {
+            await markOutboxItemConflict(outboxItem.id, priorFailure.conflicts, priorFailure.error);
+          } else {
+            await markOutboxItemRetryError(outboxItem.id, priorFailure.error);
+          }
+          break;
         }
         const docs = await db.select<LocalDdtRow[]>(
           `SELECT * FROM ddt_documents WHERE id = $1 LIMIT 1`,
@@ -892,6 +925,9 @@ class DdtCloudPushService {
           continue;
         }
         const doc = docs[0];
+        if (doc.project_url && !matchesActiveSupabaseProject(doc.project_url, creds.projectUrl)) {
+          continue;
+        }
         if (doc.deleted_at) {
           const ok = await this.deleteRemoteDdtInternal(doc.id, doc.project_url ?? null);
           if (ok) {

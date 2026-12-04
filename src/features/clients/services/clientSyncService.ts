@@ -461,10 +461,10 @@ export class ClientSyncService {
         if (priceLists.length > 0) matchedPriceLists++;
       }
 
-      // Se Supabase restituisce destinazioni vuote ma in locale esistono destinazioni salvate,
-      // preserviamo quelle locali per evitare azzeramenti accidentali da sync legacy/parziali.
+      // Se Supabase restituisce destinazioni NULL/assenti (sync legacy/parziali) ma in locale esistono
+      // destinazioni salvate, preserviamo quelle locali; un array [] esplicito invece azzera le destinazioni.
       let effectiveDestinations = destinations;
-      if (effectiveDestinations.length === 0 && existing?.destinations_json) {
+      if (row.destinazioni == null && effectiveDestinations.length === 0 && existing?.destinations_json) {
         try {
           const parsedExistingDests = JSON.parse(existing.destinations_json);
           if (Array.isArray(parsedExistingDests) && parsedExistingDests.length > 0) {
@@ -847,7 +847,10 @@ export class ClientSyncService {
     for (const [aliasName, canonicalTarget] of canonicalReassignments.entries()) {
         await db.execute(
           `UPDATE ddt_documents
-           SET client_name = $1, client_id = $2, updated_at = $3
+           SET client_name = $1,
+               client_id = $2,
+               updated_at = $3,
+               sync_status = CASE WHEN sync_status = 'synced' THEN 'pending' ELSE sync_status END
            WHERE LOWER(TRIM(client_name)) = LOWER(TRIM($4)) AND deleted_at IS NULL AND project_url = $5`,
           [canonicalTarget.business_name, canonicalTarget.id, now, aliasName, activeProjectUrl]
         );

@@ -153,17 +153,21 @@ export class QuoteRepository {
     await invoke("save_quote_transaction", { payload });
     const saved = await this.getQuoteById(quoteId);
     if (!saved) throw new Error("Errore recupero preventivo salvato.");
+    let syncFailed = false;
     try {
       await QuoteSyncService.retryPendingChanges();
     } catch (err) {
+      syncFailed = true;
       console.warn("[QuoteRepository] Sync pushQuote su Supabase non riuscito:", err);
     }
     const resultQuote = await this.getQuoteById(quoteId, false) ?? saved;
-    recordOutboxChange("quote", existing ? "update" : "create", quoteId, {
-      id: quoteId,
-      quote_number: resultQuote.quote_number,
-      year: resultQuote.year,
-    }, resultQuote.updated_at, project);
+    if (syncFailed || resultQuote.sync_status !== "synced") {
+      recordOutboxChange("quote", existing ? "update" : "create", quoteId, {
+        id: quoteId,
+        quote_number: resultQuote.quote_number,
+        year: resultQuote.year,
+      }, resultQuote.updated_at, project);
+    }
     return resultQuote;
   }
 

@@ -65,7 +65,8 @@ beforeEach(() => {
   memSqlite.exec(`
     CREATE TABLE IF NOT EXISTS app_preferences (
       key TEXT PRIMARY KEY,
-      value TEXT
+      value TEXT NOT NULL,
+      updated_at TEXT NOT NULL
     );
     CREATE TABLE supplier_invoices (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -264,5 +265,71 @@ describe("ElectronicInvoicesService (Level-2 integration)", () => {
 
     const counts = await electronicInvoicesService.getLocalCounts();
     expect(counts).toEqual({ testate: 2, righe: 2 });
+  });
+
+  it("does not advance maxRigaId past lines with missing headers and normalizes accented issuer_key", async () => {
+    mockInvoke.mockResolvedValue({
+      config: { projectUrl: "https://proj.supabase.co", anonKey: "anon" },
+    });
+
+    // Seed legacy accented supplier invoice with SQLite ASCII UPPER() issuer_key
+    memSqlite.exec(`
+      INSERT INTO supplier_invoices (supplier_name, doc_number, doc_date, year, issuer_key)
+      VALUES ('Caffè Più S.r.l.', '100', '2026-12-01', 2026, 'name:CAFFè PIù S.R.L.')
+    `);
+    const now = new Date().toISOString();
+    memSqlite.prepare("INSERT INTO app_preferences (key, value, updated_at) VALUES (?, ?, ?)").run(
+      "invoices_incremental_cursor:https://proj.supabase.co",
+      JSON.stringify({ lastTestataId: 10, lastRigaId: 100 }),
+      now
+    );
+
+    let phase = 1;
+    mockSupabaseFetch.mockImplementation(async (input: unknown) => {
+      const url = String(input);
+      if (url.includes("fatture_elettroniche_testate")) {
+        if (phase === 1) return new Response("[]", { status: 200 });
+        return new Response(JSON.stringify([{
+          id: 11,
+          fornitore: "Caffè Più S.r.l.",
+          numero_documento: "100",
+          data_documento: "2026-12-01",
+          anno: 2026,
+          totale_documento: 122,
+        }]), { status: 200 });
+      }
+      if (url.includes("fatture_elettroniche_righe")) {
+        if (url.includes("id=gt.100")) {
+          return new Response(JSON.stringify([{
+            id: 101,
+            invoice_id: 11,
+            numero_linea: 1,
+            descrizione: "Caffè macinato",
+            quantita: 2,
+            prezzo_unitario: 50,
+            prezzo_scontato: 50,
+            prezzo_totale: 100,
+            aliquota_iva: 22,
+          }]), { status: 200 });
+        }
+        return new Response("[]", { status: 200 });
+      }
+      return new Response("[]", { status: 200 });
+    });
+
+    const { electronicInvoicesService } = await import("../electronicInvoicesService");
+    const first = await electronicInvoicesService.syncIncrementalFromSupabase();
+    expect(first).toEqual({ newTestate: 0, newRighe: 0 });
+
+    // Cursor must NOT have advanced past 100 while header 11 was missing
+    const cursorRow = memSqlite.prepare("SELECT value FROM app_preferences").get() as { value: string };
+    expect(JSON.parse(cursorRow.value).lastRigaId).toBe(100);
+
+    // Phase 2: header 11 arrives -> existing accented row is updated (no duplicate!) and line 101 is imported
+    phase = 2;
+    const second = await electronicInvoicesService.syncIncrementalFromSupabase();
+    expect(second).toEqual({ newTestate: 1, newRighe: 1 });
+    const counts = await electronicInvoicesService.getLocalCounts();
+    expect(counts).toEqual({ testate: 1, righe: 1 });
   });
 });

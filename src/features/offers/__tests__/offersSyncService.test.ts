@@ -188,4 +188,53 @@ describe("OffersSyncService (Level-2 integration)", () => {
     expect(rowB).toEqual({ sync_status: "pending" });
     expect(rowRemote).toEqual({ requester: "Anna", is_urgent: 1 });
   });
+
+  it("reconciles remote deletions even when total remote offers exceed 1000 rows", async () => {
+    const projA = "https://proj-a.supabase.co";
+    memSqlite.exec(`
+      INSERT INTO offers VALUES
+        ('off-keep', 1, '2026-02-01', 'Mario', '333', 'Vite', 'In attesa', 0, 0, 'Op', 'Op', '2026-02-01T00:00:00Z', '2026-02-01T00:00:00Z', 'synced', '${projA}'),
+        ('off-stale', 9999, '2026-02-01', 'Vecchio', '000', 'Eliminata', 'In attesa', 0, 0, 'Op', 'Op', '2026-02-01T00:00:00Z', '2026-02-01T00:00:00Z', 'synced', '${projA}');
+    `);
+
+    const makeRow = (n: number) => ({
+      id: n,
+      local_id: n === 1 ? "off-keep" : `off-${n}`,
+      offer_date: "2026-02-01",
+      requester: "Mario",
+      contact: "333",
+      items_text: "Vite",
+      status: "In attesa",
+      is_urgent: false,
+      is_archived: false,
+      created_by: "Op",
+      updated_by: "Op",
+      created_at: "2026-02-01T00:00:00Z",
+      updated_at: "2026-02-01T00:00:00Z",
+    });
+
+    mockInvoke.mockResolvedValue({ config: { projectUrl: projA, anonKey: "anon-a" }, isValid: true });
+    mockCreds = { projectUrl: projA, anonKey: "anon-a" };
+    mockSupabaseFetch.mockImplementation(async (url: string | URL) => {
+      const s = String(url);
+      if (s.includes("id=gt.1000")) {
+        return new Response(JSON.stringify([makeRow(1001), makeRow(1002)]), {
+          status: 200,
+          headers: { "content-range": "1000-1001/1002" },
+        });
+      }
+      const page1 = Array.from({ length: 1000 }, (_, idx) => makeRow(idx + 1));
+      return new Response(JSON.stringify(page1), {
+        status: 200,
+        headers: { "content-range": "0-999/1002" },
+      });
+    });
+
+    const { offersSyncService } = await import("../services/offersSyncService");
+    const res = await offersSyncService.sync();
+    expect(res.success).toBe(true);
+
+    const stale = memSqlite.prepare("SELECT id FROM offers WHERE id = 'off-stale'").get();
+    expect(stale).toBeUndefined();
+  });
 });

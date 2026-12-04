@@ -74,7 +74,7 @@ struct DdtImportLine {
     unit_price_subunits: i64,
     discount_pct: String,
     net_amount_subunits: i64,
-    vat_rate: i64,
+    vat_rate: f64,
     vat_amount_subunits: i64,
     purchase_price_subunits: i64,
     created_at: String,
@@ -125,7 +125,13 @@ async fn import_with_snapshot(
         mut result,
         headers,
         lines,
-    } = classify_import(&mut transaction, payload).await?;
+    } = match classify_import(&mut transaction, payload).await {
+        Ok(plan) => plan,
+        Err(error) => {
+            let _ = transaction.rollback().await;
+            return Err(error);
+        }
+    };
     if headers.is_empty() {
         transaction
             .commit()
@@ -138,14 +144,22 @@ async fn import_with_snapshot(
         "LastData.pre-supabase-ddt-import-{}.db",
         snapshot_suffix()
     ));
-    let stage = StagedSnapshot::new(&backup)?;
-    // VACUUM INTO needs its own connection. The write lock keeps that read snapshot
-    // consistent with the transaction's classification and the state before the import.
-    let mut reader = open_database(database_path, true).await?;
-    stage.capture(&mut reader).await?;
-    reader.close().await.map_err(|error| error.to_string())?;
-    stage.validate(false).await?;
-    stage.install(&backup)?;
+    let backup_prep: Result<(), String> = async {
+        let stage = StagedSnapshot::new(&backup)?;
+        // VACUUM INTO needs its own connection. The write lock keeps that read snapshot
+        // consistent with the transaction's classification and the state before the import.
+        let mut reader = open_database(database_path, true).await?;
+        stage.capture(&mut reader).await?;
+        reader.close().await.map_err(|error| error.to_string())?;
+        stage.validate(false).await?;
+        stage.install(&backup)?;
+        Ok(())
+    }
+    .await;
+    if let Err(error) = backup_prep {
+        let _ = transaction.rollback().await;
+        return Err(error);
+    }
     let backup_name = backup.to_string_lossy().into_owned();
 
     match import_transaction(&mut transaction, &headers, &lines).await {

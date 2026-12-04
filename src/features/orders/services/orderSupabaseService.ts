@@ -62,6 +62,24 @@ export class OrderSupabaseService {
   private readonly resolvedSuppliers = new Map<string, string>();
   private readonly resolvedDrafts = new Map<string, string>();
 
+  constructor() {
+    if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
+      window.addEventListener("supabase-config-updated", () => {
+        this.resetProjectCaches();
+      });
+    }
+  }
+
+  public resetProjectCaches(): void {
+    this.queueCache = null;
+    this.hydratePromise = null;
+    this.resolvedDrafts.clear();
+    this.resolvedSuppliers.clear();
+    this.recentlyPushedRemoteIds.clear();
+    this.ackedItemIds.clear();
+    this.lastQueueFailure = null;
+  }
+
   private async getCredentials(): Promise<SupabaseConfig | null> {
     try {
       const status = await invoke<ConfigStatus>("load_supabase_config");
@@ -749,12 +767,60 @@ export class OrderSupabaseService {
     return this.lastQueueFailure;
   }
 
-  async processOfflineQueue(): Promise<number> {
+  /**
+   * Accoda tutti gli ordini attivi/cestinati presenti in SQLite dopo un ripristino locale
+   * affinché `processOfflineQueue()` li riallinei su Supabase Master.
+   */
+  public async forceQueueRestoredOrdersFromSqlite(): Promise<number> {
+    const db = await getDatabase();
+    const rows = await db.select<any[]>("SELECT * FROM orders");
+    if (!Array.isArray(rows) || rows.length === 0) return 0;
+
+    const activeProjectUrl =
+      (await resolveActiveSupabaseProjectUrl().catch(() => null)) ??
+      getLastKnownSupabaseProjectUrl();
+    const nowIso = new Date().toISOString();
+    let queuedCount = 0;
+
+    for (const row of rows) {
+      const clean = this.cleanId(row.supabase_id ?? row.id);
+      const localId = clean ?? String(row.id);
+      const remoteId = clean ?? (await deterministicUuid(`last:order:${localId}`));
+      const payload = {
+        data: row.order_date || "",
+        fornitore: row.supplier_name || "",
+        articolo: row.article_code || "",
+        descrizione: (row.description || "").toUpperCase(),
+        quantita: String(row.quantity ?? ""),
+        prezzo: String(row.price ?? ""),
+        ordinato: row.ordered_date || null,
+        note: row.notes || "",
+        utente: row.user_name || "",
+        archiviato: Boolean(row.is_archived),
+        eliminato: Boolean(row.is_deleted),
+        evidenze: parseHighlights(row.highlights),
+        ultima_modifica: row.updated_at || nowIso,
+      };
+      await this.enqueueOffline({
+        id: `q_restore_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+        targetId: localId,
+        action: clean ? "update" : "insert",
+        remoteId,
+        payload,
+        timestamp: row.updated_at || nowIso,
+        ...(activeProjectUrl ? { projectUrl: activeProjectUrl } : {}),
+      });
+      queuedCount++;
+    }
+    return queuedCount;
+  }
+
+  async processOfflineQueue(awaitInFlight = false): Promise<number> {
     if (!navigator.onLine) return 0;
     await getDatabase();
     if (this.queueFlight) {
       this.queueRerunRequested = true;
-      return 0;
+      return awaitInFlight ? this.queueFlight : 0;
     }
     await this.hydrateOfflineQueue();
     const initialQueue = this.getOfflineQueue();
@@ -886,7 +952,10 @@ export class OrderSupabaseService {
               highlight: { evidenze: item.payload }, mark_sent: { ordinato: item.payload },
             };
             const payload = item.action === "update" ? item.payload : flags[item.action as keyof typeof flags];
-            if (!payload || !cleanId) continue;
+            if (!payload) continue;
+            if (!cleanId) {
+              throw new Error(`ID ordine remoto non valido per operazione ${item.action}: ${item.targetId}`);
+            }
             const { data, error } = await supabase.from("ordini")
               .update({ ...payload, ultima_modifica: item.timestamp }).eq("id", cleanId).select("id");
             if (error) throw error;

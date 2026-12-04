@@ -82,6 +82,33 @@ export class ElectronicInvoicesService {
   private retryingUploads: Promise<void> | null = null;
   private incrementalSyncPromise: Promise<{ newTestate: number; newRighe: number }> | null = null;
 
+  private async ensureNormalizedLocalIssuerKeys(db: Awaited<ReturnType<typeof getDatabase>>): Promise<void> {
+    try {
+      const rows = await db.select<
+        Array<{ id: number; supplier_name: string; vat_number: string | null; fiscal_code: string | null; issuer_key: string }>
+      >("SELECT id, supplier_name, vat_number, fiscal_code, issuer_key FROM supplier_invoices WHERE issuer_key LIKE 'name:%'");
+      for (const row of rows) {
+        const expected = invoiceIssuerKey(row.vat_number, row.fiscal_code, row.supplier_name);
+        if (expected !== row.issuer_key) {
+          await db.execute(
+            `UPDATE supplier_invoices SET issuer_key = $1
+             WHERE id = $2
+               AND NOT EXISTS (
+                 SELECT 1 FROM supplier_invoices dup
+                 WHERE dup.issuer_key = $1
+                   AND dup.doc_number = supplier_invoices.doc_number
+                   AND dup.doc_date = supplier_invoices.doc_date
+                   AND dup.id <> $2
+               )`,
+            [expected, row.id]
+          );
+        }
+      }
+    } catch {
+      // Non-blocking on minimal schemas without supplier_invoices
+    }
+  }
+
   retryPendingUploads(): Promise<void> {
     if (this.retryingUploads) return this.retryingUploads;
     this.retryingUploads = this.uploadPendingInvoices().finally(() => { this.retryingUploads = null; });
@@ -322,6 +349,7 @@ export class ElectronicInvoicesService {
 
     let lastRigaId: number | string | null = null;
     let maxRigaId = 0;
+    let blockedRigaCursor = false;
     while (true) {
       const cursorParam =
         lastRigaId !== null
@@ -351,10 +379,17 @@ export class ElectronicInvoicesService {
             throw new Error("Una riga fattura cloud non ha una testata univoca. Verifica i dati su Supabase.");
           }
           if (r.invoice_id != null) {
-            // Testata inserita concorrentemente da un altro PC tra il fetch testate e righe: salta la riga per questo ciclo
+            // Testata inserita concorrentemente da un altro PC tra il fetch testate e righe: ferma il cursore prima di questa riga
+            blockedRigaCursor = true;
             console.warn(`[ElectronicInvoices] Riga ${r.id ?? "?"} ignorata temporaneamente: testata ${r.invoice_id} non presente nello snapshot corrente.`);
           }
           continue;
+        }
+        if (!blockedRigaCursor && r.id != null) {
+          const numericId = Number(r.id);
+          if (Number.isFinite(numericId) && numericId > maxRigaId) {
+            maxRigaId = numericId;
+          }
         }
         writes.push({
           sql: `INSERT INTO supplier_invoice_items (
@@ -389,12 +424,6 @@ export class ElectronicInvoicesService {
       }
 
       const tailRigaId = rawRighe[rawRighe.length - 1]?.id;
-      if (tailRigaId != null) {
-        const numericId = Number(tailRigaId);
-        if (Number.isFinite(numericId) && numericId > maxRigaId) {
-          maxRigaId = numericId;
-        }
-      }
       if (tailRigaId != null && tailRigaId !== lastRigaId) {
         lastRigaId = tailRigaId;
       } else {
@@ -403,7 +432,8 @@ export class ElectronicInvoicesService {
     }
 
     onProgress?.("Aggiornamento archivio fatture locale...", 95);
-    await getDatabase();
+    const localDb = await getDatabase();
+    await this.ensureNormalizedLocalIssuerKeys(localDb);
     await applyLocalDatabaseBatch(writes);
     await this.saveIncrementalCursor(activeSyncProjectUrl, maxTestataId, maxRigaId);
     onProgress?.("Sincronizzazione completata con successo!", 100);
@@ -436,13 +466,15 @@ export class ElectronicInvoicesService {
   private async saveIncrementalCursor(projectUrl: string | null, lastTestataId: number, lastRigaId: number): Promise<void> {
     try {
       const db = await getDatabase();
-      await db.execute("CREATE TABLE IF NOT EXISTS app_preferences (key TEXT PRIMARY KEY, value TEXT)");
+      const now = new Date().toISOString();
+      await db.execute("CREATE TABLE IF NOT EXISTS app_preferences (key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at TEXT NOT NULL)");
       await db.execute(
-        `INSERT INTO app_preferences (key, value) VALUES ($1, $2)
-         ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
+        `INSERT INTO app_preferences (key, value, updated_at) VALUES ($1, $2, $3)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
         [
           this.cursorPreferenceKey(projectUrl),
-          JSON.stringify({ lastTestataId, lastRigaId, updatedAt: new Date().toISOString() }),
+          JSON.stringify({ lastTestataId, lastRigaId, updatedAt: now }),
+          now,
         ]
       );
     } catch (err) {
@@ -567,7 +599,9 @@ export class ElectronicInvoicesService {
     }
 
     const db = await getDatabase();
+    await this.ensureNormalizedLocalIssuerKeys(db);
     let newRighe = 0;
+    let blockedRigaCursor = false;
     while (true) {
       const righeRes = await supabaseFetch(
         `${cleanUrl}/rest/v1/fatture_elettroniche_righe?select=*&id=gt.${maxRigaId}&order=id.asc&limit=${pageSize}`,
@@ -579,12 +613,8 @@ export class ElectronicInvoicesService {
       const rawRighe: any[] = await righeRes.json();
       if (!Array.isArray(rawRighe) || rawRighe.length === 0) break;
 
-      newRighe += rawRighe.length;
       for (const r of rawRighe) {
         const numericId = Number(r.id);
-        if (Number.isFinite(numericId) && numericId > maxRigaId) {
-          maxRigaId = numericId;
-        }
         let identity: [string, string, string] | null | undefined =
           r.invoice_id != null
             ? remoteInvoices.get(String(r.invoice_id))
@@ -598,14 +628,22 @@ export class ElectronicInvoicesService {
           const localMatch = await db.select<{ issuer_key: string; doc_number: string; doc_date: string }[]>(
             `SELECT issuer_key, doc_number, doc_date FROM supplier_invoices
              WHERE supplier_name = $1 AND doc_number = $2 AND doc_date = $3
+               AND (project_url = $4 OR project_url IS NULL)
              LIMIT 1`,
-            [supplierName, docNum, docDate]
+            [supplierName, docNum, docDate, activeProjectUrl]
           );
           if (localMatch[0]?.issuer_key) {
             identity = [localMatch[0].issuer_key, localMatch[0].doc_number, localMatch[0].doc_date];
           }
         }
-        if (!identity) continue;
+        if (!identity) {
+          blockedRigaCursor = true;
+          continue;
+        }
+        newRighe++;
+        if (!blockedRigaCursor && Number.isFinite(numericId) && numericId > maxRigaId) {
+          maxRigaId = numericId;
+        }
 
         writes.push({
           sql: `INSERT INTO supplier_invoice_items (
@@ -705,6 +743,7 @@ export class ElectronicInvoicesService {
     // 2. Controllo duplicati con SQLite
     onProgress?.("Verifica duplicati nel database locale...", 30);
     const db = await getDatabase();
+    await this.ensureNormalizedLocalIssuerKeys(db);
     const existing = await db.select<{ issuer_key: string; d_num: string; d_date: string }[]>(
       `SELECT issuer_key, doc_number as d_num, doc_date as d_date FROM supplier_invoices`
     );
