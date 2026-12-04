@@ -53,6 +53,10 @@ export function getSupabaseSessionEmail() {
   return connected?.email ?? null;
 }
 
+export function isSupabaseRealtimeConnected(): boolean {
+  return Boolean(connected?.client?.realtime?.isConnected?.());
+}
+
 export function subscribeSupabaseSession(listener: () => void) {
   window.addEventListener(SUPABASE_SESSION_UPDATED, listener);
   return () => window.removeEventListener(SUPABASE_SESSION_UPDATED, listener);

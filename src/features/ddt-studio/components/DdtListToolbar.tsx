@@ -1,6 +1,5 @@
 import type { Dispatch, SetStateAction } from "react";
-import { Calendar, LoaderCircle, Mail, RefreshCw, X } from "lucide-react";
-import { Button } from "@/shared/components/ui/button";
+import { Calendar, Mail, X } from "lucide-react";
 import { cn } from "@/shared/utils/cn";
 import type { DdtListViewRow } from "../services/ddtReadModelsRepository";
 import { DDT_MONTH_OPTIONS, formatDdtMoney, formatDdtPercent } from "../services/ddtViewFormatting";
@@ -14,7 +13,7 @@ type Props = {
 };
 
 export function DdtListToolbar(props: Props) {
- const { rows, filtered, previousYears, yearCounts, currentYear, filterYear2026, setFilterYear2026, selectedMonth, setSelectedMonth, totals, markupPercent, selectedIds, setSelectedIds, setIsEmailModalOpen, load, loading } = props;
+ const { rows, filtered, previousYears, yearCounts, currentYear, filterYear2026, setFilterYear2026, selectedMonth, setSelectedMonth, totals, markupPercent, selectedIds, setSelectedIds, setIsEmailModalOpen } = props;
  return (
    <>
       {/* Strip Barra Strumenti & Statistiche (Stile Dashboard) */}
@@ -168,18 +167,6 @@ export function DdtListToolbar(props: Props) {
               </button>
             </div>
           )}
-
-          <Button
-            type="button"
-            size="sm"
-            variant="secondary"
-            className="h-7 px-2.5 cursor-pointer bg-[var(--background)] hover:bg-[var(--accent)] border border-[var(--border)]"
-            onClick={() => void load()}
-            disabled={loading}
-            title="Ricarica elenco DDT"
-          >
-            {loading ? <LoaderCircle className="h-3.5 w-3.5 animate-spin" /> : <RefreshCw className="h-3.5 w-3.5" />}
-          </Button>
         </div>
       </div>
 

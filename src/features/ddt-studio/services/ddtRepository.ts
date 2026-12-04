@@ -8,6 +8,8 @@ import { DdtItem, DdtDocument, DdtArchiveEntry } from "../models/ddt";
 import { calculateDdtTotals, calculateRowAmounts, normalizeDiscountString } from "../utils/ddtCalculations";
 import { tokenizeSearch } from "@/shared/hooks/useFragmentSearch";
 import { ddtCloudPushService } from "./ddtCloudPushService";
+import { enqueueOutboxItem } from "@/shared/data-layer/offlineOutbox";
+import { canIssueOfflineDdt, isBrowserOffline } from "@/shared/services/stationOfflinePolicy";
 import { buildDdtSavePayloadFromImported } from "./ddtImportNormalization";
 import { normalizeClientCanonicalKey } from "@/features/clients/utils/clientSearchUtils";
 
@@ -587,6 +589,14 @@ export class DdtRepository {
     const isNewEmission = isEmission && status !== "confermato" && status !== "annullato";
 
     if (isEmission) {
+      if (isNewEmission && !canIssueOfflineDdt()) {
+        const reachable = !isBrowserOffline() && (await ddtCloudPushService.isCloudReachable());
+        if (!reachable) {
+          throw new Error(
+            "Offline o Cloud non raggiungibile: solo la postazione Banco può emettere nuovi numeri DDT."
+          );
+        }
+      }
       status = "confermato";
       if (isNewEmission) {
         if (docNumber === null) {
@@ -719,6 +729,17 @@ export class DdtRepository {
         });
         if (!pushResult.success) {
           cloudPushError = pushResult.error || "Sincronizzazione cloud non riuscita";
+          if (!pushResult.conflicts?.length) {
+            await enqueueOutboxItem({
+              idempotencyKey: `ddt:${docId}:${now}`,
+              entity: "ddt",
+              action: isNewEmission ? "create" : "update",
+              recordId: docId,
+              payload: { docId, docNumber, year, updatedAt: now },
+              expectedUpdatedAt: ddt.updated_at ?? null,
+              projectUrl: activeProjectUrl,
+            }).catch((err) => console.warn("[DdtRepository] Accodamento offline_outbox non riuscito:", err));
+          }
         }
       } else {
         void ddtCloudPushService.pushDdtById(docId, { reassignNumberOnConflict: false }).catch(() => {});

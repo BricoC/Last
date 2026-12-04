@@ -3,6 +3,7 @@ import { pendingCloudWrite } from "@/shared/data-layer/pendingCloudOperations";
 import { getLastKnownSupabaseProjectUrl, normalizeSupabaseProjectUrl } from "@/shared/services/supabaseConfigCache";
 import { invoke } from "@tauri-apps/api/core";
 import { getDatabase } from "@/shared/data-layer/database";
+import { recordOutboxChange } from "@/shared/data-layer/offlineOutbox";
 import { MonetaryValue } from "@/shared/domain/monetaryValue";
 import type {
   Quote,
@@ -157,7 +158,13 @@ export class QuoteRepository {
     } catch (err) {
       console.warn("[QuoteRepository] Sync pushQuote su Supabase non riuscito:", err);
     }
-    return await this.getQuoteById(quoteId, false) ?? saved;
+    const resultQuote = await this.getQuoteById(quoteId, false) ?? saved;
+    recordOutboxChange("quote", existing ? "update" : "create", quoteId, {
+      id: quoteId,
+      quote_number: resultQuote.quote_number,
+      year: resultQuote.year,
+    }, resultQuote.updated_at, project);
+    return resultQuote;
   }
 
   public async convertToDdt(input: QuoteDraftInput) {

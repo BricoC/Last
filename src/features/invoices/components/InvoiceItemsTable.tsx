@@ -66,7 +66,7 @@ export const InvoiceItemsTable: React.FC<InvoiceItemsTableProps> = ({
     return (
       <div className="flex flex-1 items-center justify-center p-8 text-xs text-[var(--muted-foreground)] border border-[var(--border)] rounded-md bg-[var(--card)]">
         {totalItemsCount === 0
-          ? "Nessun dato locale trovato. Clicca su 'Sincronizza Cloud' in alto a destra per scaricare l'archivio."
+          ? "Nessun dato locale trovato. Importa un file XML o attendi la sincronizzazione automatica."
           : "Nessun articolo trovato per i filtri selezionati."}
       </div>
     );

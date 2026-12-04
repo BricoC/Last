@@ -14,6 +14,8 @@ import {
   EyeOff,
   Save,
   CalendarClock,
+  Inbox,
+  Send,
 } from "lucide-react";
 import { cn } from "@/shared/utils/cn";
 import {
@@ -24,6 +26,8 @@ import {
 } from "./cloudMonitorService";
 import { computeTokenExpiryInfo, formatBytes } from "./cloudMonitorUtils";
 import { useUserStore } from "@/shared/stores/useUserStore";
+import { getOutboxSummary, type OutboxSummary } from "@/shared/data-layer/offlineOutbox";
+import { flushAllPendingOutbox } from "@/shared/data-layer/unifiedOutboxRunner";
 
 const FREE_PLAN_DB_LIMIT_BYTES = 500 * 1024 * 1024;
 const FREE_PLAN_STORAGE_LIMIT_BYTES = 1024 * 1024 * 1024;
@@ -33,6 +37,8 @@ export const CloudMonitorPanel: React.FC = () => {
   const currentUser = useUserStore((s) => s.currentUser);
   const isAdmin = Boolean(currentUser?.is_admin);
   const [snapshot, setSnapshot] = useState<CloudMonitorSnapshot | null>(null);
+  const [outboxSummary, setOutboxSummary] = useState<OutboxSummary | null>(null);
+  const [flushingOutbox, setFlushingOutbox] = useState(false);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
 
@@ -63,8 +69,12 @@ export const CloudMonitorPanel: React.FC = () => {
       }
       setHasSavedToken(mgmt.hasToken);
 
-      const snap = await fetchCloudMonitorSnapshot(mgmt.hasToken);
+      const [snap, outbox] = await Promise.all([
+        fetchCloudMonitorSnapshot(mgmt.hasToken),
+        getOutboxSummary().catch(() => null),
+      ]);
       setSnapshot(snap);
+      if (outbox) setOutboxSummary(outbox);
     } catch (err) {
       console.error("[CloudMonitorPanel] Errore caricamento monitoraggio:", err);
     } finally {
@@ -75,6 +85,28 @@ export const CloudMonitorPanel: React.FC = () => {
 
   useEffect(() => {
     void loadAll(true);
+  }, [loadAll]);
+
+  useEffect(() => {
+    const onOutboxUpdated = () => {
+      void getOutboxSummary()
+        .then(setOutboxSummary)
+        .catch(() => {});
+    };
+    window.addEventListener("outbox-status-updated", onOutboxUpdated);
+    return () => window.removeEventListener("outbox-status-updated", onOutboxUpdated);
+  }, []);
+
+  const handleFlushOutbox = useCallback(async () => {
+    setFlushingOutbox(true);
+    try {
+      await flushAllPendingOutbox();
+      await loadAll(false);
+    } catch (err) {
+      console.error("[CloudMonitorPanel] Errore svuotamento outbox:", err);
+    } finally {
+      setFlushingOutbox(false);
+    }
   }, [loadAll]);
 
   const handleSaveToken = async (e: React.FormEvent) => {
@@ -348,6 +380,72 @@ export const CloudMonitorPanel: React.FC = () => {
               </span>
             </div>
           </div>
+        </div>
+
+        {/* Coda Outbox Locale (offline_outbox) */}
+        <div className="bg-[var(--background)] border border-[var(--border)] rounded-lg p-3.5 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-3 min-w-0">
+            <div
+              className={cn(
+                "w-8 h-8 rounded-lg flex items-center justify-center shrink-0",
+                (outboxSummary?.totalConflicts ?? 0) > 0
+                  ? "bg-red-500/15 text-red-400"
+                  : (outboxSummary?.totalPending ?? 0) > 0
+                  ? "bg-amber-500/15 text-amber-400"
+                  : "bg-emerald-500/15 text-emerald-400"
+              )}
+            >
+              <Inbox className="w-4 h-4" />
+            </div>
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-xs font-semibold text-[var(--foreground)]">
+                  Coda Outbox Locale (<code className="font-mono text-[11px]">offline_outbox</code>)
+                </span>
+                <span
+                  className={cn(
+                    "px-2 py-0.5 rounded-full text-[11px] font-medium",
+                    (outboxSummary?.totalConflicts ?? 0) > 0
+                      ? "bg-red-500/15 text-red-400"
+                      : (outboxSummary?.totalPending ?? 0) > 0
+                      ? "bg-amber-500/15 text-amber-400"
+                      : "bg-emerald-500/15 text-emerald-400"
+                  )}
+                >
+                  {(outboxSummary?.totalPending ?? 0) === 0 && (outboxSummary?.totalConflicts ?? 0) === 0
+                    ? "Coda vuota (0 in attesa)"
+                    : `${outboxSummary?.totalPending ?? 0} in attesa · ${outboxSummary?.totalConflicts ?? 0} conflitti`}
+                </span>
+              </div>
+              {outboxSummary && outboxSummary.byEntity.length > 0 ? (
+                <div className="flex flex-wrap gap-1.5 mt-1.5">
+                  {outboxSummary.byEntity.map((row) => (
+                    <span
+                      key={row.entity}
+                      className="px-2 py-0.5 rounded bg-[var(--card)] border border-[var(--border)] text-[11px] font-mono text-[var(--muted-foreground)]"
+                    >
+                      {row.entity}: {row.pending} pending
+                      {row.conflicts > 0 ? `, ${row.conflicts} conflitti` : ""}
+                    </span>
+                  ))}
+                </div>
+              ) : (
+                <p className="text-[11px] text-[var(--muted-foreground)] mt-0.5">
+                  Tutte le modifiche locali risultano già inviate a Supabase.
+                </p>
+              )}
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => void handleFlushOutbox()}
+            disabled={flushingOutbox || (outboxSummary?.totalPending ?? 0) === 0}
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[var(--card)] hover:bg-[var(--muted)] border border-[var(--border)] text-xs font-medium text-[var(--foreground)] transition-colors disabled:opacity-40 cursor-pointer shrink-0"
+          >
+            <Send className={cn("w-3.5 h-3.5", flushingOutbox && "animate-pulse")} />
+            {flushingOutbox ? "Invio in corso..." : "Svuota Coda Ora"}
+          </button>
         </div>
       </div>
 

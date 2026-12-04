@@ -63,6 +63,10 @@ beforeEach(() => {
   mockInvoke.mockReset();
   mockSupabaseFetch.mockReset();
   memSqlite.exec(`
+    CREATE TABLE IF NOT EXISTS app_preferences (
+      key TEXT PRIMARY KEY,
+      value TEXT
+    );
     CREATE TABLE supplier_invoices (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       supplier_name TEXT,
@@ -180,5 +184,85 @@ describe("ElectronicInvoicesService (Level-2 integration)", () => {
     expect(res.righeCount).toBe(1);
     const counts = await electronicInvoicesService.getLocalCounts();
     expect(counts).toEqual({ testate: 1, righe: 1 });
+  });
+
+  it("syncIncrementalFromSupabase downloads only rows with id > cursor and preserves existing invoices", async () => {
+    const projA = "https://a-proj.supabase.co";
+    mockInvoke.mockResolvedValue({ config: { projectUrl: projA, anonKey: "anon-a" }, isValid: true });
+    let phase = 1;
+    mockSupabaseFetch.mockImplementation(async (url: string) => {
+      if (url.includes("fatture_elettroniche_testate")) {
+        if (phase === 1 && !url.includes("id=gt.") && !url.includes("offset=")) {
+          return new Response(JSON.stringify([{
+            id: 10,
+            fornitore: "Wepa Italia",
+            partita_iva: "01234567890",
+            numero_documento: "FT-100",
+            data_documento: "2026-03-01",
+            anno: 2026,
+            totale_documento: 122,
+            imponibile: 100,
+            imposta: 22,
+          }]), { status: 200 });
+        }
+        if (phase === 2 && url.includes("id=gt.10")) {
+          return new Response(JSON.stringify([{
+            id: 11,
+            fornitore: "Carrara",
+            partita_iva: "09876543210",
+            numero_documento: "FT-101",
+            data_documento: "2026-03-02",
+            anno: 2026,
+            totale_documento: 244,
+            imponibile: 200,
+            imposta: 44,
+          }]), { status: 200 });
+        }
+        return new Response(JSON.stringify([]), { status: 200 });
+      }
+      if (url.includes("fatture_elettroniche_righe")) {
+        if (phase === 1 && !url.includes("id=gt.") && !url.includes("offset=")) {
+          return new Response(JSON.stringify([{
+            id: 50,
+            invoice_id: 10,
+            numero_linea: 1,
+            codice_articolo: "C1",
+            descrizione: "Carta",
+            quantita: 2,
+            prezzo_unitario: 50,
+            prezzo_scontato: 50,
+            prezzo_totale: 100,
+            aliquota_iva: 22,
+          }]), { status: 200 });
+        }
+        if (phase === 2 && url.includes("id=gt.50")) {
+          return new Response(JSON.stringify([{
+            id: 51,
+            invoice_id: 11,
+            numero_linea: 1,
+            codice_articolo: "C2",
+            descrizione: "Rotoli",
+            quantita: 4,
+            prezzo_unitario: 50,
+            prezzo_scontato: 50,
+            prezzo_totale: 200,
+            aliquota_iva: 22,
+          }]), { status: 200 });
+        }
+        return new Response(JSON.stringify([]), { status: 200 });
+      }
+      return new Response(JSON.stringify([]), { status: 200 });
+    });
+
+    const { electronicInvoicesService } = await import("../electronicInvoicesService");
+    const first = await electronicInvoicesService.syncIncrementalFromSupabase();
+    expect(first).toEqual({ newTestate: 1, newRighe: 1 });
+
+    phase = 2;
+    const second = await electronicInvoicesService.syncIncrementalFromSupabase();
+    expect(second).toEqual({ newTestate: 1, newRighe: 1 });
+
+    const counts = await electronicInvoicesService.getLocalCounts();
+    expect(counts).toEqual({ testate: 2, righe: 2 });
   });
 });

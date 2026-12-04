@@ -39,6 +39,7 @@ import {
   executeModularBackup,
   inspectBackupFile,
   restoreDatabaseFile,
+  restorePartialDatabaseAreas,
   restoreModularBackup,
   getLocalBackupDate,
   pullBackupSettingsFromSupabase,
@@ -52,6 +53,7 @@ import {
   type BackupPackage,
   type FullBackupReport,
 } from "./services/backupService";
+import { forceRestoreCategoriesToCloud, markPendingCloudForceRestore } from "./services/cloudForceRestoreService";
 import { Trash2, FileSearch } from "lucide-react";
 import { useEscClose } from "@/shared/hooks/useEscClose";
 import { useUserStore } from "@/shared/stores/useUserStore";
@@ -84,6 +86,9 @@ export const BackupSettingsPanel: React.FC = () => {
   const [loadingReport, setLoadingReport] = useState(false);
   const [showRawTables, setShowRawTables] = useState(false);
   const [clearOfflineQueuesOnDbRestore, setClearOfflineQueuesOnDbRestore] = useState(false);
+  const [forceRestoreToCloudOnDbRestore, setForceRestoreToCloudOnDbRestore] = useState(true);
+  const [dbRestoreScope, setDbRestoreScope] = useState<"full" | "partial">("full");
+  const [dbPartialAreas, setDbPartialAreas] = useState<string[]>(["ddt"]);
 
   // Caricamento conteggi record
   const refreshCounts = useCallback(async () => {
@@ -359,6 +364,9 @@ export const BackupSettingsPanel: React.FC = () => {
 
     setIsDatabaseRestore(insp.isDatabaseFile);
     setClearOfflineQueuesOnDbRestore(false);
+    setForceRestoreToCloudOnDbRestore(true);
+    setDbRestoreScope("full");
+    setDbPartialAreas(["ddt"]);
     if (insp.isDatabaseFile) {
       setInspectedPkg(null);
       setCategoriesToRestore([]);
@@ -383,11 +391,63 @@ export const BackupSettingsPanel: React.FC = () => {
 
     try {
       if (isDatabaseRestore) {
+        if (dbRestoreScope === "partial") {
+          if (dbPartialAreas.length === 0) {
+            setFeedback({ type: "error", message: "Seleziona almeno un'area da ripristinare." });
+            setIsRestoring(false);
+            return;
+          }
+          if (
+            forceRestoreToCloudOnDbRestore &&
+            !window.confirm(
+              "ATTENZIONE: stai per riportare anche Supabase (e tutti gli altri PC) allo stato di questo backup per le aree selezionate. Continuare?"
+            )
+          ) {
+            setIsRestoring(false);
+            return;
+          }
+          const partRes = await restorePartialDatabaseAreas(selectedBackupPath, dbPartialAreas);
+          if (partRes.success) {
+            if (forceRestoreToCloudOnDbRestore) {
+              await forceRestoreCategoriesToCloud(dbPartialAreas).catch(console.warn);
+            }
+            setFeedback({
+              type: "success",
+              message: forceRestoreToCloudOnDbRestore
+                ? `Ripristino parziale completato (${partRes.restoredRows} righe) e applicato anche a Supabase!`
+                : `Ripristino parziale completato (${partRes.restoredRows} righe locali).`,
+            });
+            setInspectModalOpen(false);
+            window.dispatchEvent(new CustomEvent("ddt-data-updated"));
+            window.dispatchEvent(new CustomEvent("clients-data-updated"));
+            window.dispatchEvent(new CustomEvent("cloud-sync-status-updated"));
+            await refreshCounts();
+          } else {
+            setFeedback({ type: "error", message: partRes.error || "Errore durante il ripristino parziale." });
+          }
+          setIsRestoring(false);
+          return;
+        }
+
+        if (
+          forceRestoreToCloudOnDbRestore &&
+          !window.confirm(
+            "ATTENZIONE: stai per riportare anche Supabase (e tutti gli altri PC) allo stato di questo backup, riattivando eventuali DDT o preventivi eliminati dopo l'ora del backup. Continuare?"
+          )
+        ) {
+          setIsRestoring(false);
+          return;
+        }
         const res = await restoreDatabaseFile(selectedBackupPath, clearOfflineQueuesOnDbRestore);
         if (res.success) {
+          if (forceRestoreToCloudOnDbRestore) {
+            markPendingCloudForceRestore();
+          }
           setFeedback({
             type: "success",
-            message: "Database SQLite ripristinato con successo! Riavvio dell'applicazione in corso...",
+            message: forceRestoreToCloudOnDbRestore
+              ? "Database SQLite ripristinato! Al riavvio verrà riallineato anche Supabase al backup..."
+              : "Database SQLite ripristinato con successo! Riavvio dell'applicazione in corso...",
           });
           setInspectModalOpen(false);
           try {
@@ -408,10 +468,15 @@ export const BackupSettingsPanel: React.FC = () => {
 
         const res = await restoreModularBackup(inspectedPkg, categoriesToRestore, restoreMode);
         if (res.success) {
+          if (forceRestoreToCloudOnDbRestore) {
+            await forceRestoreCategoriesToCloud(categoriesToRestore).catch(console.warn);
+          }
           const totalRows = Object.values(res.restoredCounts).reduce((a, b) => a + b, 0);
           setFeedback({
             type: "success",
-            message: `Ripristino completato con successo! Importati ${totalRows} record nelle tabelle selezionate.`,
+            message: forceRestoreToCloudOnDbRestore
+              ? `Ripristino completato (${totalRows} record) e applicato anche a Supabase per le aree selezionate.`
+              : `Ripristino completato con successo! Importati ${totalRows} record nelle aree selezionate.`,
           });
           setInspectModalOpen(false);
           const { clearCompanySettingsCache } = await import("./companySettingsRepository");
@@ -920,24 +985,97 @@ export const BackupSettingsPanel: React.FC = () => {
 
               {/* Caso 1: Database fisico .db */}
               {isDatabaseRestore ? (
-                <div className="p-3.5 rounded-xl bg-purple-500/10 border border-purple-500/30 space-y-2 text-purple-200">
+                <div className="p-3.5 rounded-xl bg-purple-500/10 border border-purple-500/30 space-y-3 text-purple-200">
                   <div className="flex items-center gap-2 font-bold text-purple-300">
                     <AlertTriangle className="w-4 h-4 shrink-0 text-amber-400" />
-                    <span>Ripristino Totale del Database SQLite</span>
+                    <span>Modalità Ripristino Backup</span>
                   </div>
-                  <p className="text-[11px] leading-relaxed">
-                    Stai per ripristinare l'intero database. Verrà automaticamente creata una copia di sicurezza
-                    dello stato attuale prima della sostituzione.
-                  </p>
-                  <label className="flex items-start gap-2 pt-1 text-[11px] text-purple-100 cursor-pointer select-none">
+
+                  <div className="grid grid-cols-2 gap-2">
+                    <label
+                      className={cn(
+                        "flex items-center gap-2 p-2.5 rounded-lg border cursor-pointer text-[11px]",
+                        dbRestoreScope === "full"
+                          ? "bg-purple-500/20 border-purple-400 text-white font-semibold"
+                          : "bg-[var(--background)]/40 border-[var(--border)] text-[var(--muted-foreground)]"
+                      )}
+                    >
+                      <input
+                        type="radio"
+                        name="dbRestoreScope"
+                        checked={dbRestoreScope === "full"}
+                        onChange={() => setDbRestoreScope("full")}
+                      />
+                      <span>Totale (tutto il programma)</span>
+                    </label>
+                    <label
+                      className={cn(
+                        "flex items-center gap-2 p-2.5 rounded-lg border cursor-pointer text-[11px]",
+                        dbRestoreScope === "partial"
+                          ? "bg-purple-500/20 border-purple-400 text-white font-semibold"
+                          : "bg-[var(--background)]/40 border-[var(--border)] text-[var(--muted-foreground)]"
+                      )}
+                    >
+                      <input
+                        type="radio"
+                        name="dbRestoreScope"
+                        checked={dbRestoreScope === "partial"}
+                        onChange={() => setDbRestoreScope("partial")}
+                      />
+                      <span>Parziale (scegli le aree)</span>
+                    </label>
+                  </div>
+
+                  {dbRestoreScope === "partial" && (
+                    <div className="grid grid-cols-2 gap-1.5 rounded-lg border border-purple-500/30 bg-[var(--background)]/50 p-2.5">
+                      {BACKUP_CATEGORIES.map((cat) => {
+                        const checked = dbPartialAreas.includes(cat.id);
+                        return (
+                          <label
+                            key={cat.id}
+                            className="flex items-center gap-2 text-[11px] text-slate-200 cursor-pointer select-none py-0.5"
+                          >
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              onChange={(e) => {
+                                setDbPartialAreas((prev) =>
+                                  e.target.checked
+                                    ? [...prev, cat.id]
+                                    : prev.filter((id) => id !== cat.id)
+                                );
+                              }}
+                              className="accent-[var(--primary)]"
+                            />
+                            <span>{cat.label}</span>
+                          </label>
+                        );
+                      })}
+                    </div>
+                  )}
+
+                  {dbRestoreScope === "full" && (
+                    <label className="flex items-start gap-2 pt-1 text-[11px] text-purple-100 cursor-pointer select-none">
+                      <input
+                        type="checkbox"
+                        checked={clearOfflineQueuesOnDbRestore}
+                        onChange={(e) => setClearOfflineQueuesOnDbRestore(e.target.checked)}
+                        className="mt-0.5 accent-[var(--primary)]"
+                      />
+                      <span>
+                        Ignora vecchie code di sincronizzazione offline presenti nel backup (consigliato per backup di giorni precedenti)
+                      </span>
+                    </label>
+                  )}
+                  <label className="flex items-start gap-2 pt-1 text-[11px] text-amber-200 cursor-pointer select-none">
                     <input
                       type="checkbox"
-                      checked={clearOfflineQueuesOnDbRestore}
-                      onChange={(e) => setClearOfflineQueuesOnDbRestore(e.target.checked)}
-                      className="mt-0.5 accent-[var(--primary)]"
+                      checked={forceRestoreToCloudOnDbRestore}
+                      onChange={(e) => setForceRestoreToCloudOnDbRestore(e.target.checked)}
+                      className="mt-0.5 accent-amber-500"
                     />
                     <span>
-                      Ignora vecchie code di sincronizzazione offline presenti nel backup (consigliato per backup di giorni precedenti)
+                      <strong>Ripristina e forza anche su Supabase (Cloud)</strong> — riporta tutto il negozio all'ora di questo backup, riattivando anche DDT/preventivi cancellati dopo il backup
                     </span>
                   </label>
                 </div>

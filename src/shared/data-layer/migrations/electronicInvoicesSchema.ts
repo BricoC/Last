@@ -25,11 +25,9 @@ export async function migrateElectronicInvoicesSchemaV15(db: MigrationDatabase):
     );
   `);
 
-  await db.execute(`
-    CREATE INDEX IF NOT EXISTS idx_supplier_inv_year ON supplier_invoices(year);
-    CREATE INDEX IF NOT EXISTS idx_supplier_inv_date ON supplier_invoices(doc_date DESC);
-    CREATE INDEX IF NOT EXISTS idx_supplier_inv_supplier ON supplier_invoices(supplier_name);
-  `);
+  await db.execute(`CREATE INDEX IF NOT EXISTS idx_supplier_inv_year ON supplier_invoices(year);`);
+  await db.execute(`CREATE INDEX IF NOT EXISTS idx_supplier_inv_date ON supplier_invoices(doc_date DESC);`);
+  await db.execute(`CREATE INDEX IF NOT EXISTS idx_supplier_inv_supplier ON supplier_invoices(supplier_name);`);
 
   // 2. Tabella Righe Articoli Fatture Fornitori
   await db.execute(`
@@ -56,12 +54,10 @@ export async function migrateElectronicInvoicesSchemaV15(db: MigrationDatabase):
     );
   `);
 
-  await db.execute(`
-    CREATE INDEX IF NOT EXISTS idx_supplier_items_year ON supplier_invoice_items(year);
-    CREATE INDEX IF NOT EXISTS idx_supplier_items_code ON supplier_invoice_items(article_code);
-    CREATE INDEX IF NOT EXISTS idx_supplier_items_desc ON supplier_invoice_items(description);
-    CREATE INDEX IF NOT EXISTS idx_supplier_items_supplier ON supplier_invoice_items(supplier_name);
-    CREATE INDEX IF NOT EXISTS idx_supplier_items_doc ON supplier_invoice_items(supplier_name, doc_number, doc_date);
-  `);
+  await db.execute(`CREATE INDEX IF NOT EXISTS idx_supplier_items_year ON supplier_invoice_items(year);`);
+  await db.execute(`CREATE INDEX IF NOT EXISTS idx_supplier_items_code ON supplier_invoice_items(article_code);`);
+  await db.execute(`CREATE INDEX IF NOT EXISTS idx_supplier_items_desc ON supplier_invoice_items(description);`);
+  await db.execute(`CREATE INDEX IF NOT EXISTS idx_supplier_items_supplier ON supplier_invoice_items(supplier_name);`);
+  await db.execute(`CREATE INDEX IF NOT EXISTS idx_supplier_items_doc ON supplier_invoice_items(supplier_name, doc_number, doc_date);`);
 }
 

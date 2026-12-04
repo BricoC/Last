@@ -1,4 +1,4 @@
-import { SUPABASE_SESSION_UPDATED, getSupabaseSessionEmail, restoreSupabaseSession } from "@/shared/services/supabaseSession";
+import { SUPABASE_SESSION_UPDATED, getSupabaseSessionEmail, isSupabaseRealtimeConnected, restoreSupabaseSession } from "@/shared/services/supabaseSession";
 import { lazy, Suspense, useEffect, type ReactNode } from "react";
 import { TopNavBar } from "@/shared/components/navigation/TopNavBar";
 import { DesktopWorkspace } from "@/shared/components/desktop/DesktopWorkspace";
@@ -107,6 +107,8 @@ export function App() {
     if (!currentUser?.id) return;
     // Sincronizzazione bidirezionale DDT all'avvio, Realtime Supabase (<1s), polling leggero di sicurezza (2 min) e sync su online/focus con throttle
     let lastQuickSyncMs = 0;
+    let lastClientsPullMs = 0;
+    let lastInvoicesPullMs = 0;
     let disposed = false;
     let realtimeSubscribed = false;
     let unsubscribeRealtime: (() => void) | undefined;
@@ -176,6 +178,30 @@ export function App() {
       for (const task of tasks) void task.catch((error) => console.warn("[App] Operazione cloud in sospeso:", error));
     };
 
+    const triggerClientsSync = (force = false) => {
+      if (typeof navigator !== "undefined" && !navigator.onLine) return;
+      const now = Date.now();
+      if (!force && now - lastClientsPullMs < 120_000) return;
+      lastClientsPullMs = now;
+      void import("@/features/clients/services/clientSyncService")
+        .then(({ clientSyncService }) => clientSyncService.syncAllFromSupabase())
+        .catch((err) => {
+          console.warn("[App] Sync Clienti non riuscita:", err);
+        });
+    };
+
+    const triggerInvoicesSync = (force = false) => {
+      if (typeof navigator !== "undefined" && !navigator.onLine) return;
+      const now = Date.now();
+      if (!force && now - lastInvoicesPullMs < 120_000) return;
+      lastInvoicesPullMs = now;
+      void import("@/features/invoices/services/electronicInvoicesService")
+        .then(({ electronicInvoicesService }) => electronicInvoicesService.syncIncrementalFromSupabase())
+        .catch((err) => {
+          console.warn("[App] Sync incrementale Fatture non riuscita:", err);
+        });
+    };
+
     const runQuickSync = () => {
       if (typeof navigator !== "undefined" && !navigator.onLine) return;
       if (!getSupabaseSessionEmail()) {
@@ -183,15 +209,27 @@ export function App() {
         return;
       }
       triggerDdtSync(false, true, false);
+      triggerClientsSync(false);
+      triggerInvoicesSync(false);
       retryPendingCloudWrites();
     };
     const runStartupSync = () => {
       if (!getSupabaseSessionEmail()) return;
       ensureRealtimeSubscription();
-      triggerDdtSync(true, true, true);
-      if (typeof navigator === "undefined" || navigator.onLine) {
-        retryPendingCloudWrites();
-      }
+      void import("@/features/settings/services/cloudForceRestoreService")
+        .then(async ({ hasPendingCloudForceRestore, executePendingCloudForceRestore }) => {
+          if (hasPendingCloudForceRestore()) {
+            await executePendingCloudForceRestore().catch(console.warn);
+          }
+        })
+        .finally(() => {
+          triggerDdtSync(true, true, true);
+          triggerClientsSync(true);
+          triggerInvoicesSync(true);
+          if (typeof navigator === "undefined" || navigator.onLine) {
+            retryPendingCloudWrites();
+          }
+        });
     };
 
     runStartupSync();
@@ -203,13 +241,39 @@ export function App() {
         void restoreSupabaseSession();
       } else {
         runQuickSync();
+        void import("@/shared/data-layer/unifiedOutboxRunner")
+          .then(({ flushAllPendingOutbox }) => flushAllPendingOutbox())
+          .catch(console.warn);
       }
     };
     const onSessionUpdated = () => {
       runStartupSync();
     };
     window.addEventListener(SUPABASE_SESSION_UPDATED, onSessionUpdated);
-    const interval = setInterval(runQuickSync, 120_000);
+
+    // Controllo adattivo globale:
+    // - WebSocket attivo -> verifica di sicurezza ogni 5 minuti (300.000 ms)
+    // - WebSocket assente/caduto -> verifica e riallineamento ogni 1 minuto (60.000 ms)
+    let adaptiveTimer: number | undefined;
+    const scheduleAdaptiveSync = () => {
+      if (disposed) return;
+      const wsActive = isSupabaseRealtimeConnected();
+      const delayMs = wsActive ? 300_000 : 60_000;
+      adaptiveTimer = window.setTimeout(() => {
+        if (disposed) return;
+        if (!isSupabaseRealtimeConnected()) {
+          runQuickSync();
+          if (getSupabaseSessionEmail() && navigator.onLine) {
+            void import("@/shared/data-layer/unifiedOutboxRunner")
+              .then(({ flushAllPendingOutbox }) => flushAllPendingOutbox())
+              .catch(console.warn);
+          }
+        }
+        scheduleAdaptiveSync();
+      }, delayMs);
+    };
+    scheduleAdaptiveSync();
+
     const ordersRetry = setInterval(() => {
       if (getSupabaseSessionEmail() && navigator.onLine) {
         void import("@/features/orders/services/orderSupabaseService")
@@ -222,7 +286,7 @@ export function App() {
 
     return () => {
       disposed = true;
-      clearInterval(interval);
+      if (adaptiveTimer !== undefined) window.clearTimeout(adaptiveTimer);
       clearInterval(ordersRetry);
       window.removeEventListener(SUPABASE_SESSION_UPDATED, onSessionUpdated);
       window.removeEventListener("online", onOnline);

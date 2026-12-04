@@ -1,4 +1,5 @@
 import { getDatabase } from "@/shared/data-layer/database";
+import { recordOutboxChange } from "@/shared/data-layer/offlineOutbox";
 import { OrderItem, Supplier, OrderAuditLog, OrderViewMode } from "../types/order";
 import { TODAY } from "../utils/constants";
 
@@ -227,6 +228,12 @@ class OrderRepository {
         `Nuovo ordine ${recordToSave.article_code} (${recordToSave.supplier_name})`
       );
     }
+
+    recordOutboxChange("order", existing.length > 0 ? "update" : "create", recordToSave.id, {
+      id: recordToSave.id,
+      supplier_name: recordToSave.supplier_name,
+      article_code: recordToSave.article_code,
+    }, recordToSave.updated_at);
 
     return recordToSave;
   }

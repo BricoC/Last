@@ -80,6 +80,7 @@ export function invoiceIssuerKey(vat: string | null | undefined, fiscalCode: str
 
 export class ElectronicInvoicesService {
   private retryingUploads: Promise<void> | null = null;
+  private incrementalSyncPromise: Promise<{ newTestate: number; newRighe: number }> | null = null;
 
   retryPendingUploads(): Promise<void> {
     if (this.retryingUploads) return this.retryingUploads;
@@ -207,6 +208,7 @@ export class ElectronicInvoicesService {
     let totalTestate = 0;
 
     let lastTestataId: number | string | null = null;
+    let maxTestataId = 0;
     while (true) {
       const cursorParam =
         lastTestataId !== null
@@ -282,9 +284,15 @@ export class ElectronicInvoicesService {
         });
       }
 
-      const tailId = rawTestate[rawTestate.length - 1]?.id;
-      if (tailId != null && tailId !== lastTestataId) {
-        lastTestataId = tailId;
+      const tailTestataId = rawTestate[rawTestate.length - 1]?.id;
+      if (tailTestataId != null) {
+        const numericId = Number(tailTestataId);
+        if (Number.isFinite(numericId) && numericId > maxTestataId) {
+          maxTestataId = numericId;
+        }
+      }
+      if (tailTestataId != null && tailTestataId !== lastTestataId) {
+        lastTestataId = tailTestataId;
       } else {
         testateOffset += rawTestate.length;
       }
@@ -313,6 +321,7 @@ export class ElectronicInvoicesService {
     });
 
     let lastRigaId: number | string | null = null;
+    let maxRigaId = 0;
     while (true) {
       const cursorParam =
         lastRigaId !== null
@@ -380,6 +389,12 @@ export class ElectronicInvoicesService {
       }
 
       const tailRigaId = rawRighe[rawRighe.length - 1]?.id;
+      if (tailRigaId != null) {
+        const numericId = Number(tailRigaId);
+        if (Number.isFinite(numericId) && numericId > maxRigaId) {
+          maxRigaId = numericId;
+        }
+      }
       if (tailRigaId != null && tailRigaId !== lastRigaId) {
         lastRigaId = tailRigaId;
       } else {
@@ -390,8 +405,258 @@ export class ElectronicInvoicesService {
     onProgress?.("Aggiornamento archivio fatture locale...", 95);
     await getDatabase();
     await applyLocalDatabaseBatch(writes);
+    await this.saveIncrementalCursor(activeSyncProjectUrl, maxTestataId, maxRigaId);
     onProgress?.("Sincronizzazione completata con successo!", 100);
     return { testateCount: totalTestate, righeCount: totalRighe };
+  }
+
+  private cursorPreferenceKey(projectUrl: string | null): string {
+    return `invoices_incremental_cursor:${normalizeSupabaseProjectUrl(projectUrl ?? "") ?? "default"}`;
+  }
+
+  private async loadIncrementalCursor(projectUrl: string | null): Promise<{ lastTestataId: number; lastRigaId: number } | null> {
+    try {
+      const db = await getDatabase();
+      const rows = await db.select<{ value: string }[]>(
+        "SELECT value FROM app_preferences WHERE key = $1 LIMIT 1",
+        [this.cursorPreferenceKey(projectUrl)]
+      );
+      const raw = rows[0]?.value;
+      if (!raw) return null;
+      const parsed = JSON.parse(raw);
+      const lastTestataId = Number(parsed?.lastTestataId);
+      const lastRigaId = Number(parsed?.lastRigaId);
+      if (!Number.isFinite(lastTestataId) || !Number.isFinite(lastRigaId)) return null;
+      return { lastTestataId, lastRigaId };
+    } catch {
+      return null;
+    }
+  }
+
+  private async saveIncrementalCursor(projectUrl: string | null, lastTestataId: number, lastRigaId: number): Promise<void> {
+    try {
+      const db = await getDatabase();
+      await db.execute("CREATE TABLE IF NOT EXISTS app_preferences (key TEXT PRIMARY KEY, value TEXT)");
+      await db.execute(
+        `INSERT INTO app_preferences (key, value) VALUES ($1, $2)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
+        [
+          this.cursorPreferenceKey(projectUrl),
+          JSON.stringify({ lastTestataId, lastRigaId, updatedAt: new Date().toISOString() }),
+        ]
+      );
+    } catch (err) {
+      console.warn("[ElectronicInvoices] Impossibile salvare cursore incrementale:", err);
+    }
+  }
+
+  /**
+   * Sincronizzazione incrementale leggera: scarica solo testate e righe con id > cursore locale.
+   * Al primo avvio (cursore assente) esegue syncFromSupabase() per inizializzare lo snapshot.
+   */
+  syncIncrementalFromSupabase(): Promise<{ newTestate: number; newRighe: number }> {
+    if (this.incrementalSyncPromise) return this.incrementalSyncPromise;
+    this.incrementalSyncPromise = this.executeIncrementalSync().finally(() => {
+      this.incrementalSyncPromise = null;
+    });
+    return this.incrementalSyncPromise;
+  }
+
+  private async executeIncrementalSync(): Promise<{ newTestate: number; newRighe: number }> {
+    const status = await invoke<ConfigStatus>("load_supabase_config").catch(() => null);
+    if (!status?.config?.projectUrl || !status.config.anonKey) {
+      return { newTestate: 0, newRighe: 0 };
+    }
+
+    const { projectUrl, anonKey } = status.config;
+    const activeProjectUrl = normalizeSupabaseProjectUrl(projectUrl);
+    const cursor = await this.loadIncrementalCursor(activeProjectUrl);
+    if (!cursor) {
+      const initial = await this.syncFromSupabase();
+      if ((initial.testateCount > 0 || initial.righeCount > 0) && typeof window !== "undefined") {
+        window.dispatchEvent(new CustomEvent("invoices-data-updated"));
+      }
+      return { newTestate: initial.testateCount, newRighe: initial.righeCount };
+    }
+
+    const cleanUrl = projectUrl.replace(/\/+$/, "");
+    const headers = { apikey: anonKey };
+    const startedAt = new Date().toISOString();
+    const pageSize = 1000;
+
+    let maxTestataId = cursor.lastTestataId;
+    let maxRigaId = cursor.lastRigaId;
+    const writes: SqliteWrite[] = [];
+    const remoteInvoices = new Map<string, [string, string, string]>();
+    const legacyInvoiceKeys = new Map<string, [string, string, string] | null>();
+    let newTestate = 0;
+
+    while (true) {
+      const testateRes = await supabaseFetch(
+        `${cleanUrl}/rest/v1/fatture_elettroniche_testate?select=*&id=gt.${maxTestataId}&order=id.asc&limit=${pageSize}`,
+        { headers }
+      );
+      if (!testateRes.ok) {
+        throw new Error(`Errore fetch incrementale testate: HTTP ${testateRes.status}`);
+      }
+      const rawTestate: any[] = await testateRes.json();
+      if (!Array.isArray(rawTestate) || rawTestate.length === 0) break;
+
+      newTestate += rawTestate.length;
+      for (const t of rawTestate) {
+        const numericId = Number(t.id);
+        if (Number.isFinite(numericId) && numericId > maxTestataId) {
+          maxTestataId = numericId;
+        }
+        const issuer = t.issuer_key || invoiceIssuerKey(t.partita_iva, t.codice_fiscale, t.fornitore || "");
+        const identity: [string, string, string] = [
+          issuer, String(t.numero_documento || "").trim(), t.data_documento || "",
+        ];
+        if (t.id != null) remoteInvoices.set(String(t.id), identity);
+        const legacyKey = JSON.stringify([t.fornitore || "", identity[1], identity[2]]);
+        legacyInvoiceKeys.set(legacyKey, legacyInvoiceKeys.has(legacyKey) ? null : identity);
+
+        writes.push({
+          sql: `INSERT INTO supplier_invoices (
+            supplier_name, vat_number, fiscal_code, doc_number, doc_date, year,
+            total_amount, taxable_amount, vat_amount, payment_method, due_date,
+            iban, bank_name, file_name, notes, project_url, issuer_key
+          ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$17,$18)
+          ON CONFLICT(issuer_key, doc_number, doc_date) DO UPDATE SET
+            supplier_name = excluded.supplier_name,
+            vat_number = excluded.vat_number,
+            fiscal_code = excluded.fiscal_code,
+            year = excluded.year,
+            total_amount = excluded.total_amount,
+            taxable_amount = excluded.taxable_amount,
+            vat_amount = excluded.vat_amount,
+            payment_method = excluded.payment_method,
+            due_date = excluded.due_date,
+            iban = excluded.iban,
+            bank_name = excluded.bank_name,
+            file_name = excluded.file_name,
+            notes = excluded.notes,
+            project_url = excluded.project_url
+          WHERE supplier_invoices.cloud_upload_pending = 0
+            AND (supplier_invoices.project_url = excluded.project_url OR supplier_invoices.project_url IS NULL)
+            AND (supplier_invoices.cloud_uploaded_at IS NULL
+              OR julianday(supplier_invoices.cloud_uploaded_at) < julianday($16));`,
+          params: [
+            t.fornitore || "",
+            t.partita_iva || null,
+            t.codice_fiscale || null,
+            String(t.numero_documento || "").trim(),
+            t.data_documento || "",
+            Number(t.anno) || new Date(t.data_documento || "").getFullYear() || 2026,
+            Number(t.totale_documento) || 0,
+            Number(t.imponibile) || 0,
+            Number(t.imposta) || 0,
+            t.tipo_pagamento || null,
+            t.data_scadenza || null,
+            t.iban || null,
+            t.istituto_finanziario || null,
+            t.nome_file || null,
+            t.note || null,
+            startedAt,
+            activeProjectUrl,
+            issuer,
+          ],
+        });
+      }
+      if (rawTestate.length < pageSize) break;
+    }
+
+    const db = await getDatabase();
+    let newRighe = 0;
+    while (true) {
+      const righeRes = await supabaseFetch(
+        `${cleanUrl}/rest/v1/fatture_elettroniche_righe?select=*&id=gt.${maxRigaId}&order=id.asc&limit=${pageSize}`,
+        { headers }
+      );
+      if (!righeRes.ok) {
+        throw new Error(`Errore fetch incrementale righe: HTTP ${righeRes.status}`);
+      }
+      const rawRighe: any[] = await righeRes.json();
+      if (!Array.isArray(rawRighe) || rawRighe.length === 0) break;
+
+      newRighe += rawRighe.length;
+      for (const r of rawRighe) {
+        const numericId = Number(r.id);
+        if (Number.isFinite(numericId) && numericId > maxRigaId) {
+          maxRigaId = numericId;
+        }
+        let identity: [string, string, string] | null | undefined =
+          r.invoice_id != null
+            ? remoteInvoices.get(String(r.invoice_id))
+            : legacyInvoiceKeys.get(
+                JSON.stringify([r.fornitore || "", String(r.numero_documento || "").trim(), r.data_documento || ""])
+              );
+        if (!identity) {
+          const docNum = String(r.numero_documento || "").trim();
+          const docDate = r.data_documento || "";
+          const supplierName = r.fornitore || "";
+          const localMatch = await db.select<{ issuer_key: string; doc_number: string; doc_date: string }[]>(
+            `SELECT issuer_key, doc_number, doc_date FROM supplier_invoices
+             WHERE supplier_name = $1 AND doc_number = $2 AND doc_date = $3
+             LIMIT 1`,
+            [supplierName, docNum, docDate]
+          );
+          if (localMatch[0]?.issuer_key) {
+            identity = [localMatch[0].issuer_key, localMatch[0].doc_number, localMatch[0].doc_date];
+          }
+        }
+        if (!identity) continue;
+
+        writes.push({
+          sql: `INSERT INTO supplier_invoice_items (
+            invoice_id, supplier_name, doc_number, doc_date, year, line_number, article_code,
+            description, quantity, unit, unit_price, discount_1, discount_2, discount_3,
+            discounted_price, total_price, vat_rate
+          ) SELECT id,supplier_name,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16
+          FROM supplier_invoices
+          WHERE issuer_key = $1 AND doc_number = $2 AND doc_date = $3
+            AND cloud_upload_pending = 0
+            AND (project_url = $17 OR project_url IS NULL)
+            AND NOT EXISTS (
+              SELECT 1 FROM supplier_invoice_items existing
+              WHERE existing.invoice_id = supplier_invoices.id
+                AND existing.line_number = $5
+                AND existing.description = $7
+            );`,
+          params: [
+            ...identity,
+            Number(r.anno) || new Date(r.data_documento || "").getFullYear() || 2026,
+            Number(r.numero_linea) || 1,
+            r.codice_articolo || null,
+            r.descrizione || "",
+            Number(r.quantita) || 0,
+            r.unita_misura || null,
+            Number(r.prezzo_unitario) || 0,
+            Number(r.sconto_1) || 0,
+            Number(r.sconto_2) || 0,
+            Number(r.sconto_3) || 0,
+            Number(r.prezzo_scontato) || 0,
+            Number(r.prezzo_totale) || 0,
+            r.aliquota_iva !== null && r.aliquota_iva !== undefined && r.aliquota_iva !== "" && Number.isFinite(Number(r.aliquota_iva))
+              ? Number(r.aliquota_iva)
+              : 22,
+            activeProjectUrl,
+          ],
+        });
+      }
+      if (rawRighe.length < pageSize) break;
+    }
+
+    if (writes.length > 0) {
+      await applyLocalDatabaseBatch(writes);
+    }
+    if (maxTestataId !== cursor.lastTestataId || maxRigaId !== cursor.lastRigaId) {
+      await this.saveIncrementalCursor(activeProjectUrl, maxTestataId, maxRigaId);
+    }
+    if ((newTestate > 0 || newRighe > 0) && typeof window !== "undefined") {
+      window.dispatchEvent(new CustomEvent("invoices-data-updated"));
+    }
+    return { newTestate, newRighe };
   }
 
   /**

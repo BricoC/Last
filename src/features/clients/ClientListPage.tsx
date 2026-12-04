@@ -4,7 +4,6 @@ import {
   Search,
   Plus,
   RefreshCw,
-  CloudDownload,
   Tag,
   MapPin,
   Building2,
@@ -19,7 +18,7 @@ import { Button } from "@/shared/components/ui/button";
 import { Card } from "@/shared/components/ui/card";
 import { Client, CreateClientInput } from "./models/client";
 import { clientRepository } from "./services/clientRepository";
-import { clientSyncService, SyncClientsResult } from "./services/clientSyncService";
+import { clientSyncService } from "./services/clientSyncService";
 import { formatCityForAnagrafica } from "./utils/cityProvinceUtils";
 import { ClientFormPanel } from "./components/ClientFormPanel";
 import { ClientMergeModal } from "./components/ClientMergeModal";
@@ -33,7 +32,6 @@ export function ClientListPage() {
   const [query, setQuery] = useState("");
   const [activeTab, setActiveTab] = useState<FilterTab>("all");
   const [loading, setLoading] = useState(true);
-  const [syncingCloud, setSyncingCloud] = useState(false);
   const [importingDdts, setImportingDdts] = useState(false);
   const [feedback, setFeedback] = useState<{ type: "success" | "error"; text: string } | null>(null);
 
@@ -82,37 +80,23 @@ export function ClientListPage() {
     return () => window.clearTimeout(timer);
   }, [query, reload]);
 
-  // Se al primo avvio non ci sono clienti nel database locale, suggeriamo il sync automatico
+  // Se al primo avvio non ci sono clienti nel database locale, sincronizza in automatico da Supabase
   useEffect(() => {
     void clientRepository.getClients("").then((res) => {
       if (res.length === 0) {
-        // Nessun cliente locale: proviamo a sincronizzare automaticamente da Supabase
-        void handleSyncSupabase(true);
+        void clientSyncService.syncAllFromSupabase().then(() => reload(query)).catch(() => {});
       }
     });
   }, []);
 
-  const handleSyncSupabase = async (silent = false) => {
-    setSyncingCloud(true);
-    setFeedback(null);
-    try {
-      const res: SyncClientsResult = await clientSyncService.syncAllFromSupabase();
-      await reload(query);
-      setFeedback({
-        type: "success",
-        text: `Sincronizzazione completata: scaricati ${res.totalFetched} clienti da Supabase (${res.matchedPriceLists} listini abbinati in automatico).`,
-      });
-    } catch (err: unknown) {
-      if (!silent) {
-        setFeedback({
-          type: "error",
-          text: err instanceof Error ? err.message : "Sincronizzazione da Supabase non riuscita.",
-        });
-      }
-    } finally {
-      setSyncingCloud(false);
-    }
-  };
+  // Aggiorna la vista quando la sincronizzazione automatica in background aggiorna i clienti
+  useEffect(() => {
+    const onClientsUpdated = () => {
+      void reload(query);
+    };
+    window.addEventListener("clients-data-updated", onClientsUpdated);
+    return () => window.removeEventListener("clients-data-updated", onClientsUpdated);
+  }, [query, reload]);
 
   const handleImportFromDdts = async () => {
     setImportingDdts(true);
@@ -273,19 +257,6 @@ export function ClientListPage() {
             <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
           </Button>
 
-          {/* Sincronizza Supabase */}
-          <Button
-            size="sm"
-            variant="outline"
-            onClick={() => void handleSyncSupabase(false)}
-            disabled={syncingCloud}
-            title="Sincronizza e scarica clienti da Supabase Cloud"
-            className="h-8.5 text-xs font-semibold text-emerald-400 border-emerald-500/30 hover:bg-emerald-500/10"
-          >
-            <CloudDownload className={`h-3.5 w-3.5 mr-1.5 ${syncingCloud ? "animate-bounce" : ""}`} />
-            {syncingCloud ? "Sincronizzazione..." : "Sincronizza Supabase"}
-          </Button>
-
           {/* Rileva da DDT */}
           <Button
             size="sm"
@@ -435,15 +406,6 @@ export function ClientListPage() {
               </p>
               {!query && (
                 <div className="flex justify-center gap-2 pt-2">
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    onClick={() => void handleSyncSupabase(false)}
-                    className="text-xs text-emerald-400 border-emerald-500/30"
-                  >
-                    <CloudDownload className="mr-1 h-3.5 w-3.5" />
-                    Scarica da Supabase
-                  </Button>
                   <Button
                     size="sm"
                     variant="primary"

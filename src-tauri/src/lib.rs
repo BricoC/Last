@@ -753,6 +753,7 @@ pub fn run() {
             backup_commands::read_backup_file,
             backup_commands::copy_database_file,
             backup_commands::restore_database_file,
+            backup_commands::restore_partial_sqlite_tables,
             backup_commands::export_modular_backup_tables,
             backup_commands::list_backups_in_directory,
             backup_commands::check_today_backup_exists,

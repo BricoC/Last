@@ -52,6 +52,7 @@ pub(crate) fn validate_batch_sql(sql: &str) -> Result<(), String> {
         "create index ",
         "create unique index ",
         "drop index ",
+        "drop table ",
         "alter table ",
     ]
     .iter()

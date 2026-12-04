@@ -5,7 +5,6 @@ import {
   X,
   RefreshCw,
   LoaderCircle,
-  CloudDownload,
   Eye,
   EyeOff,
   Upload,
@@ -36,15 +35,12 @@ export interface ElectronicInvoicesToolbarProps {
   onChangeOnlyWithPrice: (checked: boolean) => void;
   summaryTotals: InvoiceSummaryTotals;
   loading: boolean;
-  isSyncing: boolean;
-  syncProgress: { msg: string; pct: number };
   isImporting: boolean;
   importProgress: { msg: string; pct: number };
   importNotification: ImportNotificationState | null;
   onDismissImportNotification: () => void;
   error: string;
   onTriggerImportXml: () => void;
-  onSyncCloud: () => void;
   onReload: () => void;
 }
 
@@ -65,15 +61,12 @@ export const ElectronicInvoicesToolbar: React.FC<ElectronicInvoicesToolbarProps>
   onChangeOnlyWithPrice,
   summaryTotals,
   loading,
-  isSyncing,
-  syncProgress,
   isImporting,
   importProgress,
   importNotification,
   onDismissImportNotification,
   error,
   onTriggerImportXml,
-  onSyncCloud,
   onReload,
 }) => {
   return (
@@ -239,7 +232,7 @@ export const ElectronicInvoicesToolbar: React.FC<ElectronicInvoicesToolbarProps>
             variant="primary"
             className="h-6 px-2.5 text-[11px] gap-1.5 cursor-pointer bg-[var(--primary)] text-white hover:opacity-90 font-medium shadow-xs"
             onClick={onTriggerImportXml}
-            disabled={isImporting || isSyncing}
+            disabled={isImporting}
             title="Importa file XML di fatture elettroniche (o trascina i file qui)"
           >
             <Upload className={`h-3 w-3 ${isImporting ? "animate-bounce" : ""}`} />
@@ -250,22 +243,9 @@ export const ElectronicInvoicesToolbar: React.FC<ElectronicInvoicesToolbarProps>
             type="button"
             size="sm"
             variant="secondary"
-            className="h-6 px-2 text-[11px] gap-1.5 cursor-pointer"
-            onClick={onSyncCloud}
-            disabled={isSyncing || isImporting}
-            title="Scarica e allinea con Supabase Cloud"
-          >
-            <CloudDownload className={`h-3 w-3 ${isSyncing ? "animate-bounce" : ""}`} />
-            <span>{isSyncing ? "Sync..." : "Sincronizza Cloud"}</span>
-          </Button>
-
-          <Button
-            type="button"
-            size="sm"
-            variant="secondary"
             className="h-6 px-2 cursor-pointer"
             onClick={onReload}
-            disabled={loading || isImporting || isSyncing}
+            disabled={loading || isImporting}
             title="Ricarica elenco"
           >
             {loading ? <LoaderCircle className="h-3.5 w-3.5 animate-spin" /> : <RefreshCw className="h-3.5 w-3.5" />}
@@ -278,13 +258,6 @@ export const ElectronicInvoicesToolbar: React.FC<ElectronicInvoicesToolbarProps>
         <p role="alert" className="text-xs text-[var(--destructive)] px-1">
           {error}
         </p>
-      )}
-
-      {isSyncing && (
-        <div className="flex items-center justify-between p-2 rounded-md border border-[var(--border)] bg-[var(--card)] text-xs text-[var(--primary)]">
-          <span>{syncProgress.msg}</span>
-          <span className="font-bold">{syncProgress.pct}%</span>
-        </div>
       )}
 
       {/* PROGRESSO IMPORTAZIONE XML */}

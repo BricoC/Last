@@ -75,8 +75,6 @@ export const ElectronicInvoicesPage: React.FC<ElectronicInvoicesPageProps> = ({
   };
 
   const [visibleCount, setVisibleCount] = useState(BATCH_SIZE);
-  const [isSyncing, setIsSyncing] = useState(false);
-  const [syncProgress, setSyncProgress] = useState<{ msg: string; pct: number }>({ msg: "", pct: 0 });
 
   const [selectedInvoice, setSelectedInvoice] = useState<SupplierInvoice | null>(null);
   const [invoiceLines, setInvoiceLines] = useState<SupplierInvoiceItem[]>([]);
@@ -303,19 +301,13 @@ export const ElectronicInvoicesPage: React.FC<ElectronicInvoicesPageProps> = ({
     }
   };
 
-  const handleSyncCloud = async () => {
-    if (isSyncing) return;
-    setIsSyncing(true);
-    setError("");
-    try {
-      await electronicInvoicesService.syncFromSupabase((msg, pct) => setSyncProgress({ msg, pct }));
-      await loadData();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Sincronizzazione non riuscita.");
-    } finally {
-      setIsSyncing(false);
-    }
-  };
+  useEffect(() => {
+    const onInvoicesUpdated = () => {
+      void loadData();
+    };
+    window.addEventListener("invoices-data-updated", onInvoicesUpdated);
+    return () => window.removeEventListener("invoices-data-updated", onInvoicesUpdated);
+  }, []);
 
   const handleProcessFiles = async (fileList: File[]) => {
     const xmlFiles = fileList.filter((f) => {
@@ -501,15 +493,12 @@ export const ElectronicInvoicesPage: React.FC<ElectronicInvoicesPageProps> = ({
         onChangeOnlyWithPrice={setOnlyWithPrice}
         summaryTotals={summaryTotals}
         loading={loading}
-        isSyncing={isSyncing}
-        syncProgress={syncProgress}
         isImporting={isImporting}
         importProgress={importProgress}
         importNotification={importNotification}
         onDismissImportNotification={() => setImportNotification(null)}
         error={error}
         onTriggerImportXml={() => fileInputRef.current?.click()}
-        onSyncCloud={handleSyncCloud}
         onReload={() => void loadData()}
       />
 

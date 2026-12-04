@@ -80,15 +80,13 @@ export async function migrateInvoiceIssuerV39(db: MigrationDatabase): Promise<vo
   await db.execute("DROP TABLE supplier_invoices");
   await db.execute("ALTER TABLE supplier_invoices_v39 RENAME TO supplier_invoices");
   await db.execute("ALTER TABLE supplier_invoice_items_v39 RENAME TO supplier_invoice_items");
-  await db.execute(`
-    CREATE INDEX idx_supplier_inv_year ON supplier_invoices(year);
-    CREATE INDEX idx_supplier_inv_date ON supplier_invoices(doc_date DESC);
-    CREATE INDEX idx_supplier_inv_supplier ON supplier_invoices(supplier_name);
-    CREATE INDEX idx_supplier_items_year ON supplier_invoice_items(year);
-    CREATE INDEX idx_supplier_items_code ON supplier_invoice_items(article_code);
-    CREATE INDEX idx_supplier_items_desc ON supplier_invoice_items(description);
-    CREATE INDEX idx_supplier_items_supplier ON supplier_invoice_items(supplier_name);
-    CREATE INDEX idx_supplier_items_doc ON supplier_invoice_items(supplier_name,doc_number,doc_date);
-    CREATE INDEX idx_supplier_items_invoice ON supplier_invoice_items(invoice_id);
-  `);
+  await db.execute(`CREATE INDEX idx_supplier_inv_year ON supplier_invoices(year);`);
+  await db.execute(`CREATE INDEX idx_supplier_inv_date ON supplier_invoices(doc_date DESC);`);
+  await db.execute(`CREATE INDEX idx_supplier_inv_supplier ON supplier_invoices(supplier_name);`);
+  await db.execute(`CREATE INDEX idx_supplier_items_year ON supplier_invoice_items(year);`);
+  await db.execute(`CREATE INDEX idx_supplier_items_code ON supplier_invoice_items(article_code);`);
+  await db.execute(`CREATE INDEX idx_supplier_items_desc ON supplier_invoice_items(description);`);
+  await db.execute(`CREATE INDEX idx_supplier_items_supplier ON supplier_invoice_items(supplier_name);`);
+  await db.execute(`CREATE INDEX idx_supplier_items_doc ON supplier_invoice_items(supplier_name,doc_number,doc_date);`);
+  await db.execute(`CREATE INDEX idx_supplier_items_invoice ON supplier_invoice_items(invoice_id);`);
 }

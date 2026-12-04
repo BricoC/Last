@@ -1,6 +1,5 @@
 import type { Dispatch, SetStateAction } from "react";
-import { Calendar, LoaderCircle, RefreshCw, X } from "lucide-react";
-import { Button } from "@/shared/components/ui/button";
+import { Calendar, X } from "lucide-react";
 import { cn } from "@/shared/utils/cn";
 import { DDT_MONTH_OPTIONS, formatDdtMoney } from "../services/ddtViewFormatting";
 
@@ -12,7 +11,7 @@ type Props = {
 };
 
 export function DdtArticlesToolbar(props: Props) {
-  const { rowsCount, previousYears, yearCounts, currentYear, filteredCount, filterYear, setFilterYear, selectedMonth, setSelectedMonth, totalNetAmount, load, loading } = props;
+  const { rowsCount, previousYears, yearCounts, currentYear, filteredCount, filterYear, setFilterYear, selectedMonth, setSelectedMonth, totalNetAmount } = props;
   return (
     <>
       {/* Strip Barra Strumenti & Statistiche (Stile Dashboard) */}
@@ -122,21 +121,6 @@ export function DdtArticlesToolbar(props: Props) {
             <span className="text-[10px] font-bold text-[var(--muted-foreground)] uppercase tracking-wider">Tot. Importo:</span>
             <span className="font-mono font-bold text-white text-xs">{formatDdtMoney(totalNetAmount)}</span>
           </div>
-        </div>
-
-        {/* Gruppo Destra: Refresh */}
-        <div className="flex items-center gap-2">
-          <Button
-            type="button"
-            size="sm"
-            variant="secondary"
-            className="h-7 px-2.5 cursor-pointer bg-[var(--background)] hover:bg-[var(--accent)] border border-[var(--border)]"
-            onClick={() => void load()}
-            disabled={loading}
-            title="Ricarica elenco articoli"
-          >
-            {loading ? <LoaderCircle className="h-3.5 w-3.5 animate-spin" /> : <RefreshCw className="h-3.5 w-3.5" />}
-          </Button>
         </div>
       </div>
     </>

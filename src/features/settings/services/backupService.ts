@@ -806,6 +806,37 @@ export async function restoreDatabaseFile(
 }
 
 /**
+ * Ripristina da un file `.db` solo le aree selezionate (tutte le tabelle collegate di ciascuna area).
+ */
+export async function restorePartialDatabaseAreas(
+  filePath: string,
+  categoryIds: string[]
+): Promise<{
+  success: boolean;
+  restoredRows: number;
+  error?: string;
+}> {
+  try {
+    const tables = Array.from(
+      new Set(
+        BACKUP_CATEGORIES.filter((c) => categoryIds.includes(c.id)).flatMap((c) => c.tables)
+      )
+    );
+    if (tables.length === 0) {
+      return { success: false, restoredRows: 0, error: "Seleziona almeno un'area da ripristinare." };
+    }
+    const restoredRows = await invoke<number>("restore_partial_sqlite_tables", {
+      sourceFilePath: filePath,
+      tables,
+    });
+    return { success: true, restoredRows: Number(restoredRows) || 0 };
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    return { success: false, restoredRows: 0, error: msg };
+  }
+}
+
+/**
  * Ripristina dati modulari da un pacchetto JSON/.lastbackup
  */
 export async function restoreModularBackup(

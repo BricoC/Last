@@ -6,6 +6,7 @@ import { Button } from "@/shared/components/ui/button";
 import { Check, CheckCircle2, Copy, Download, LoaderCircle, Search, Server } from "lucide-react";
 import { FULL_SUPABASE_SCHEMA_SQL } from "./supabaseSchemaSql";
 import { CloudFullSetupService, SetupProgress } from "@/shared/services/cloudFullSetupService";
+import { canIssueOfflineDdt, setCanIssueOfflineDdt } from "@/shared/services/stationOfflinePolicy";
 
 interface SupabaseConfig {
   projectUrl: string;
@@ -85,6 +86,7 @@ export function SupabaseConnectionFields() {
   const [copiedSql, setCopiedSql] = useState(false);
   const [downloadingAll, setDownloadingAll] = useState(false);
   const [downloadProgress, setDownloadProgress] = useState<SetupProgress | null>(null);
+  const [offlineBancoEnabled, setOfflineBancoEnabled] = useState(() => canIssueOfflineDdt());
 
   useEffect(() => {
     let active = true;
@@ -226,6 +228,25 @@ export function SupabaseConnectionFields() {
       <fieldset disabled={busy || downloadingAll} className="border-t border-[var(--border)] pt-3">
         <SupabaseStationLogin />
       </fieldset>
+
+      <label className="flex items-start gap-2.5 rounded-lg border border-[var(--border)] bg-[var(--background)]/60 p-3 text-xs cursor-pointer">
+        <input
+          type="checkbox"
+          checked={offlineBancoEnabled}
+          onChange={(e) => {
+            const next = e.target.checked;
+            setOfflineBancoEnabled(next);
+            setCanIssueOfflineDdt(next);
+          }}
+          className="mt-0.5 h-4 w-4 accent-[var(--primary)]"
+        />
+        <span>
+          <strong className="block text-[var(--foreground)]">Postazione Banco (autorizzata a emettere nuovi DDT offline)</strong>
+          <span className="text-[var(--muted-foreground)]">
+            Attiva solo sul PC Banco. Se disattivo, questa postazione può consultare ma non staccare nuovi numeri DDT quando manca Internet.
+          </span>
+        </span>
+      </label>
 
       <div className="flex flex-wrap gap-3">
         <Button

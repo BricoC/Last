@@ -2,6 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { pendingCloudWrite } from "@/shared/data-layer/pendingCloudOperations";
 import { applyLocalDatabaseBatch, type SqliteWrite } from "@/shared/data-layer/localDatabaseBatch";
 import { getDatabase } from "@/shared/data-layer/database";
+import { recordOutboxChange } from "@/shared/data-layer/offlineOutbox";
 import {
   getLastKnownSupabaseProjectUrl,
   normalizeSupabaseProjectUrl,
@@ -133,6 +134,7 @@ export class OffersRepository {
 
     // Notifica la UI e sincronizza immediatamente
     notifyOffersChanged();
+    recordOutboxChange("offer", "create", created.id, { id: created.id, requester: created.requester }, created.updated_at, activeProjectUrl);
     void offersSyncService.sync().catch(() => {});
 
     return created;
@@ -179,6 +181,7 @@ export class OffersRepository {
 
     // Notifica la UI e sincronizza immediatamente
     notifyOffersChanged();
+    recordOutboxChange("offer", "update", id, { id, requester, status, updated_at: nowIso }, cur.updated_at, activeProjectUrl);
     void offersSyncService.sync().catch(() => {});
   }
 

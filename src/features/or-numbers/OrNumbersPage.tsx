@@ -2,7 +2,6 @@ import React, { useState, useEffect, useCallback, useMemo } from "react";
 import { createPortal } from "react-dom";
 import { invoke } from "@tauri-apps/api/core";
 import {
-  RotateCw,
   Hash,
   Loader2,
   CheckCircle2,
@@ -61,7 +60,7 @@ export const OrNumbersPage: React.FC<OrNumbersPageProps> = () => {
   const [selectedCarraraIds, setSelectedCarraraIds] = useState<Set<string>>(new Set());
   const [selectedWepaIds, setSelectedWepaIds] = useState<Set<string>>(new Set());
 
-  const [loading, setLoading] = useState<boolean>(true);
+  const [, setLoading] = useState<boolean>(true);
   const [searchQuery, setSearchQuery] = useState<string>("");
 
   // Modale Quick View DDT (mini DDT Studio con Esc)
@@ -609,17 +608,6 @@ export const OrNumbersPage: React.FC<OrNumbersPageProps> = () => {
               ))}
             </select>
           </div>
-
-          {/* Pulsante Ricarica */}
-          <button
-            type="button"
-            onClick={() => void loadData()}
-            disabled={loading || isSendingEmail}
-            className="p-1.5 rounded-lg bg-[var(--card)] hover:bg-[var(--accent)] border border-[var(--border)] text-[var(--muted-foreground)] hover:text-[var(--foreground)] transition-colors cursor-pointer disabled:opacity-50"
-            title="Ricarica dati dal database locale e sincronizza"
-          >
-            <RotateCw className={cn("w-4 h-4", loading && "animate-spin text-blue-400")} />
-          </button>
         </div>
 
         {/* Filtro ricerca multi-parola su articoli, DDT, ordine e destinazione (occupa tutto lo spazio disponibile) */}

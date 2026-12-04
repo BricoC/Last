@@ -1,5 +1,6 @@
 import { applyLocalDatabaseBatch, type SqliteWrite } from "@/shared/data-layer/localDatabaseBatch";
 import { getDatabase } from "@/shared/data-layer/database";
+import { recordOutboxChange } from "@/shared/data-layer/offlineOutbox";
 import { resolveActiveSupabaseProjectUrl } from "@/shared/services/supabaseConfigCache";
 import { Client, ClientPhone, CreateClientInput } from "../models/client";
 import { rankClientsBySearch, normalizeClientCanonicalKey } from "../utils/clientSearchUtils";
@@ -88,6 +89,7 @@ export class ClientRepository {
 
     const saved = await this.getClientById(id);
     if (!saved) throw new Error("Errore recupero cliente salvato");
+    recordOutboxChange("client", input.id ? "update" : "create", saved.id, { id: saved.id, business_name: saved.business_name }, saved.updated_at, saved.project_url ?? null);
     return saved;
   }
 

@@ -1,4 +1,5 @@
 import { getDatabase } from "@/shared/data-layer/database";
+import { recordOutboxChange } from "@/shared/data-layer/offlineOutbox";
 import { applyLocalDatabaseBatch, type SqliteWrite } from "@/shared/data-layer/localDatabaseBatch";
 import type { NoteRecord, TrashNoteRow } from "../types/note";
 import { notesSyncService } from "./notesSyncService";
@@ -60,6 +61,8 @@ export class NotesRepository {
       [id, title, color, createdBy, nowIso, projectUrl]
     );
 
+    recordOutboxChange("note", "create", id, { id, title, color }, null, projectUrl);
+
     return {
       id,
       title,
@@ -105,6 +108,7 @@ export class NotesRepository {
       [params.title, params.content_html, params.content_text, color, updatedBy, nowIso, params.id]
     );
     if (result.rowsAffected !== 1) throw new Error("Nota non disponibile per il salvataggio.");
+    recordOutboxChange("note", "update", params.id, { id: params.id, title: params.title, updated_at: nowIso });
   }
 
   /**
@@ -158,6 +162,7 @@ export class NotesRepository {
         params: [],
       },
     ]);
+    recordOutboxChange("note", "delete", id, { id }, null, activeProjectUrl);
     void notesSyncService.sync().catch(() => {});
   }
 
@@ -212,6 +217,7 @@ export class NotesRepository {
       { sql: "DELETE FROM note_deletions WHERE id = $1", params: [id] },
       { sql: "DELETE FROM notes_trash WHERE id = $1", params: [id] },
     ]);
+    recordOutboxChange("note", "delete", id, { id }, null, activeProjectUrl);
     void notesSyncService.sync().catch(() => {});
 
     return {
@@ -242,6 +248,7 @@ export class NotesRepository {
       { sql: "DELETE FROM notes WHERE id = $1", params: [id] },
       { sql: "DELETE FROM notes_trash WHERE id = $1", params: [id] },
     ]);
+    recordOutboxChange("note", "delete", id, { id }, null, activeProjectUrl);
     void notesSyncService.sync().catch(() => {});
   }
 }

@@ -22,7 +22,6 @@ import {
   Archive,
   Trash2,
   Highlighter,
-  RefreshCw,
   Keyboard,
   CheckCircle2,
 } from "lucide-react";
@@ -50,7 +49,7 @@ export const OrdersActiveTab: React.FC<OrdersActiveTabProps> = ({
   const pendingSaveByRowKeyRef = useRef<Map<string, Promise<void>>>(new Map());
 
   const [orders, setOrders] = useState<OrderItem[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [, setLoading] = useState(true);
   const [selectedRows, setSelectedRows] = useState<OrderItem[]>([]);
   const [quickFilterText, setQuickFilterText] = useState("");
   const [showShortcuts, setShowShortcuts] = useState(false);
@@ -825,12 +824,6 @@ export const OrdersActiveTab: React.FC<OrdersActiveTabProps> = ({
     }
   };
 
-  // Ricarica manualmente da Supabase Cloud
-  const handleManualRefresh = async () => {
-    await loadActiveOrders();
-    showToast("Aggiornato da Supabase Cloud");
-  };
-
   // Invio ordine email per fornitore della riga selezionata
   const handleSendOrderEmail = async () => {
     let targetSupplier: string | null = focusedSupplierRef.current;
@@ -1115,14 +1108,6 @@ export const OrdersActiveTab: React.FC<OrdersActiveTabProps> = ({
           )}
 
           <div className="h-4 w-px bg-[var(--border)] mx-1" />
-
-          <button
-            onClick={handleManualRefresh}
-            className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-xs font-medium bg-[var(--card)] hover:bg-[var(--background)] border border-[var(--border)] text-[var(--muted-foreground)] hover:text-[var(--foreground)] cursor-pointer transition-colors"
-            title="Aggiorna ordini da Supabase Cloud"
-          >
-            <RefreshCw className={`w-3.5 h-3.5 ${loading ? "animate-spin" : ""}`} />
-          </button>
 
           <button
             onClick={() => setShowShortcuts(true)}

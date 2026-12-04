@@ -8,6 +8,7 @@ import { QuoteItemSearchPanel } from "./components/QuoteItemSearchPanel";
 import { QuoteTrashModal } from "./components/QuoteTrashModal";
 import { QuoteA4Preview } from "./document/QuoteA4Preview";
 import { quoteRepository } from "./services/quoteRepository";
+import { QuoteSyncService } from "./services/quoteSyncService";
 import { orderRepository } from "@/features/orders/services/orderRepository";
 import { exportQuotePdf, copyQuotePdfToClipboard } from "./utils/quoteExportManager";
 import { money } from "@/shared/domain/monetaryValue";
@@ -73,7 +74,21 @@ export function QuoteStudioPage({ windowId }: { windowId: string }) {
       setMessage(errorMessage(error));
     }
   }, []);
-  useEffect(() => { void refreshQuotes(); }, [refreshQuotes]);
+  useEffect(() => {
+    void refreshQuotes();
+    void QuoteSyncService.pullTrashQuotes()
+      .then((count) => {
+        if (count > 0) void refreshQuotes();
+      })
+      .catch(() => {});
+    const onCloudUpdated = () => {
+      void QuoteSyncService.pullTrashQuotes()
+        .catch(() => 0)
+        .finally(() => void refreshQuotes());
+    };
+    window.addEventListener("cloud-sync-status-updated", onCloudUpdated);
+    return () => window.removeEventListener("cloud-sync-status-updated", onCloudUpdated);
+  }, [refreshQuotes]);
   useEffect(() => {
     const onNumberAssigned = (event: Event) => {
       const { id, number } = (event as CustomEvent<{ id: string; number: number }>).detail;
@@ -474,7 +489,10 @@ export function QuoteStudioPage({ windowId }: { windowId: string }) {
       onOpenTrash={() => { setShowArchive(false); setShowTrash(true); }} />}
     <QuoteTrashModal
       isOpen={showTrash}
-      onClose={() => setShowTrash(false)}
+      onClose={() => {
+        setShowTrash(false);
+        void refreshQuotes();
+      }}
       onQuoteRestored={(restored) => {
         setMessage(`Preventivo ${restored.quote_number != null ? formatQuoteCode(restored.year, restored.quote_number) : ""} ripristinato con successo.`);
         void refreshQuotes();

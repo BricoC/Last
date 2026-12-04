@@ -736,6 +736,127 @@ pub fn delete_backup_file(file_path: String) -> Result<(), String> {
     Ok(())
 }
 
+/// Ripristina solo le tabelle selezionate da un file di backup `.db` nel database locale attivo.
+#[tauri::command]
+pub async fn restore_partial_sqlite_tables(
+    app: AppHandle,
+    source_file_path: String,
+    tables: Vec<String>,
+) -> Result<u64, String> {
+    if tables.is_empty() {
+        return Err("Seleziona almeno un'area da ripristinare.".into());
+    }
+    for table in &tables {
+        if !ALLOWED_BACKUP_EXPORT_TABLES.contains(&table.as_str()) {
+            return Err(format!(
+                "Tabella non consentita nel ripristino parziale: {table}"
+            ));
+        }
+    }
+
+    let _operation = BACKUP_FILE_OPERATION.lock().await;
+    let db_path = local_database_path(&app)?;
+    let source_buf = validate_file_path_with_extensions(
+        &source_file_path,
+        &["db"],
+        "ripristino parziale database",
+        true,
+    )?;
+    let source_path = source_buf.as_path();
+    check_different_paths(source_path, &db_path)?;
+
+    let mut conn = open_database(&db_path, false).await?;
+    sqlx::query("PRAGMA foreign_keys = OFF;")
+        .execute(&mut conn)
+        .await
+        .map_err(|e| format!("Errore disabilitazione foreign_keys: {e}"))?;
+
+    let src_str = source_path.to_string_lossy().to_string();
+    sqlx::query("ATTACH DATABASE ?1 AS backup_src")
+        .bind(&src_str)
+        .execute(&mut conn)
+        .await
+        .map_err(|e| format!("Impossibile aprire il file di backup: {e}"))?;
+
+    sqlx::query("BEGIN IMMEDIATE")
+        .execute(&mut conn)
+        .await
+        .map_err(|e| format!("Errore avvio transazione ripristino parziale: {e}"))?;
+
+    let mut total_rows: u64 = 0;
+    let tx_result: Result<(), String> = async {
+        for table in &tables {
+            let main_cols: Vec<String> = sqlx::query_scalar(AssertSqlSafe(format!(
+                "SELECT name FROM main.pragma_table_info('{table}')"
+            )))
+            .fetch_all(&mut conn)
+            .await
+            .unwrap_or_default();
+
+            let src_cols: Vec<String> = sqlx::query_scalar(AssertSqlSafe(format!(
+                "SELECT name FROM backup_src.pragma_table_info('{table}')"
+            )))
+            .fetch_all(&mut conn)
+            .await
+            .unwrap_or_default();
+
+            if main_cols.is_empty() || src_cols.is_empty() {
+                continue;
+            }
+
+            let common: Vec<String> = main_cols
+                .into_iter()
+                .filter(|c| src_cols.contains(c))
+                .collect();
+            if common.is_empty() {
+                continue;
+            }
+            let cols_sql = common
+                .iter()
+                .map(|c| format!("\"{c}\""))
+                .collect::<Vec<_>>()
+                .join(", ");
+
+            sqlx::query(AssertSqlSafe(format!("DELETE FROM main.\"{table}\"")))
+                .execute(&mut conn)
+                .await
+                .map_err(|e| format!("Errore pulizia tabella {table}: {e}"))?;
+
+            let res = sqlx::query(AssertSqlSafe(format!(
+                "INSERT INTO main.\"{table}\" ({cols_sql}) SELECT {cols_sql} FROM backup_src.\"{table}\""
+            )))
+            .execute(&mut conn)
+            .await
+            .map_err(|e| format!("Errore ripristino tabella {table}: {e}"))?;
+
+            total_rows += res.rows_affected();
+        }
+        Ok(())
+    }
+    .await;
+
+    if let Err(err) = tx_result {
+        let _ = sqlx::query("ROLLBACK").execute(&mut conn).await;
+        let _ = sqlx::query("DETACH DATABASE backup_src")
+            .execute(&mut conn)
+            .await;
+        return Err(err);
+    }
+
+    sqlx::query("COMMIT")
+        .execute(&mut conn)
+        .await
+        .map_err(|e| format!("Errore commit ripristino parziale: {e}"))?;
+    let _ = sqlx::query("DETACH DATABASE backup_src")
+        .execute(&mut conn)
+        .await;
+    let _ = sqlx::query("PRAGMA foreign_keys = ON;")
+        .execute(&mut conn)
+        .await;
+
+    Ok(total_rows)
+}
+
 /// Ispeziona un file di database SQLite (.db) e conta analiticamente tutte le tabelle e i record
 #[tauri::command]
 pub async fn inspect_sqlite_backup_file(

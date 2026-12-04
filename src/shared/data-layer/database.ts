@@ -1,3 +1,4 @@
+import { migrateOfflineOutboxSchemaV50 } from "./migrations/offlineOutboxSchema";
 import { consumeRestoredOrderQueue } from "./orderQueueBackup";
 import { migrateInvoiceIssuerV39 } from "./migrations/invoiceIssuerSchema";
 import { invoke } from "@tauri-apps/api/core";
@@ -640,6 +641,13 @@ const MIGRATIONS: Migration[] = [
         await db.addColumnIfMissing("listini_clienti", col, "TEXT");
         await db.addColumnIfMissing("listini_clienti_cestino", col, "TEXT");
       }
+    },
+  },
+  {
+    version: 50,
+    name: "create_offline_outbox_v50",
+    up: async (db) => {
+      await migrateOfflineOutboxSchemaV50(db);
     },
   },
 ];

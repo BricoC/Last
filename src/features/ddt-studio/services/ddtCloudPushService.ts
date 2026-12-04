@@ -3,6 +3,12 @@ import { invoke } from "@tauri-apps/api/core";
 import { applyLocalDatabaseBatch, type SqliteWrite } from "@/shared/data-layer/localDatabaseBatch";
 import { getDatabase } from "@/shared/data-layer/database";
 import {
+  listPendingOutboxItems,
+  markOutboxItemConflict,
+  markOutboxItemRetryError,
+  markOutboxItemSynced,
+} from "@/shared/data-layer/offlineOutbox";
+import {
   matchesActiveSupabaseProject,
   normalizeSupabaseProjectUrl,
 } from "@/shared/services/supabaseConfigCache";
@@ -101,6 +107,28 @@ class DdtCloudPushService {
 
   public markRecentlyDeleted(id: string): void {
     this.recentlyDeletedIds.set(id, Date.now());
+  }
+
+  /**
+   * Verifica se Supabase/Cloud è effettivamente raggiungibile (non si fida solo di navigator.onLine).
+   */
+  public async isCloudReachable(timeoutMs = 2000): Promise<boolean> {
+    if (typeof navigator !== "undefined" && navigator.onLine === false) return false;
+    const creds = await this.getCredentials();
+    if (!creds) return true;
+    try {
+      const url = new URL("/rest/v1/ddt", creds.projectUrl);
+      url.searchParams.set("select", "id");
+      url.searchParams.set("limit", "0");
+      const res = await fetchWithTimeout(
+        url.toString(),
+        { headers: { apikey: creds.anonKey } },
+        timeoutMs
+      );
+      return res.ok;
+    } catch {
+      return false;
+    }
   }
 
   /**
@@ -749,6 +777,14 @@ class DdtCloudPushService {
         Boolean(options?.reassignNumberOnConflict)
       );
 
+      if (result.success) {
+        await db.execute(
+          `UPDATE offline_outbox SET status = 'synced', last_error = NULL, remote_snapshot_json = NULL
+           WHERE entity = 'ddt' AND record_id = $1 AND status IN ('pending', 'conflict')`,
+          [doc.id]
+        ).catch(() => {});
+      }
+
       if (result.success && typeof window !== "undefined") {
         window.dispatchEvent(new CustomEvent("ddt-data-updated"));
         window.dispatchEvent(new CustomEvent("cloud-sync-status-updated"));
@@ -803,6 +839,8 @@ class DdtCloudPushService {
 
     try {
       const db = await getDatabase();
+      const handledDocIds = new Set<string>();
+
       const pendingDocs = await db.select<LocalDdtRow[]>(
         `SELECT * FROM ddt_documents
          WHERE sync_status = 'pending'
@@ -817,15 +855,67 @@ class DdtCloudPushService {
         }
         if (doc.deleted_at) {
           const ok = await this.deleteRemoteDdtInternal(doc.id, doc.project_url ?? null);
-          if (ok) deleted++;
-          else errors++;
+          if (ok) {
+            deleted++;
+            handledDocIds.add(doc.id);
+          } else {
+            errors++;
+          }
         } else {
           const res = await this.upsertSingleDdt(creds, doc, false);
-          if (res.success) pushed++;
-          else {
+          if (res.success) {
+            pushed++;
+            handledDocIds.add(doc.id);
+          } else {
             console.warn(`[DdtPush] Push fallito per DDT ${doc.doc_number}/${doc.year}:`, res.error);
             errors++;
           }
+        }
+      }
+
+      // Allinea eventuali voci in coda FIFO offline_outbox per DDT
+      const outboxItems = await listPendingOutboxItems("ddt").catch(() => []);
+      for (const outboxItem of outboxItems) {
+        if (outboxItem.project_url && !matchesActiveSupabaseProject(outboxItem.project_url, creds.projectUrl)) {
+          continue;
+        }
+        if (handledDocIds.has(outboxItem.record_id)) {
+          await markOutboxItemSynced(outboxItem.id);
+          continue;
+        }
+        const docs = await db.select<LocalDdtRow[]>(
+          `SELECT * FROM ddt_documents WHERE id = $1 LIMIT 1`,
+          [outboxItem.record_id]
+        );
+        if (!Array.isArray(docs) || docs.length === 0) {
+          await markOutboxItemSynced(outboxItem.id);
+          continue;
+        }
+        const doc = docs[0];
+        if (doc.deleted_at) {
+          const ok = await this.deleteRemoteDdtInternal(doc.id, doc.project_url ?? null);
+          if (ok) {
+            await markOutboxItemSynced(outboxItem.id);
+            deleted++;
+          } else {
+            await markOutboxItemRetryError(outboxItem.id, "Eliminazione cloud non riuscita");
+            errors++;
+            break;
+          }
+          continue;
+        }
+        const res = await this.upsertSingleDdt(creds, doc, false);
+        if (res.success) {
+          await markOutboxItemSynced(outboxItem.id);
+          pushed++;
+        } else if (res.conflicts && res.conflicts.length > 0) {
+          await markOutboxItemConflict(outboxItem.id, res.conflicts, res.error);
+          errors++;
+          break;
+        } else {
+          await markOutboxItemRetryError(outboxItem.id, res.error || "Errore push outbox");
+          errors++;
+          break;
         }
       }
     } catch (err) {

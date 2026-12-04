@@ -81,7 +81,7 @@ export const OffersPage: React.FC<{ windowId?: string }> = ({ windowId }) => {
   const [modalOffer, setModalOffer] = useState<OfferRecord | null>(null);
 
   // Stato sincronizzazione
-  const [syncing, setSyncing] = useState(false);
+  const [, setSyncing] = useState(false);
   const [syncMessage, setSyncMessage] = useState<string | null>(null);
   const [missingOfferIds, setMissingOfferIds] = useState<string[]>([]);
   const [republishingOfferId, setRepublishingOfferId] = useState<string | null>(null);
@@ -623,18 +623,6 @@ export const OffersPage: React.FC<{ windowId?: string }> = ({ windowId }) => {
                 {trashCount}
               </span>
             )}
-          </button>
-
-          {/* Bottone Sincronizza */}
-          <button
-            type="button"
-            onClick={() => void handleSync(false)}
-            disabled={syncing}
-            className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-[var(--border)] bg-[var(--background)] hover:bg-[var(--card)] text-xs text-[var(--muted-foreground)] hover:text-white transition-colors cursor-pointer"
-            title="Sincronizza ora con Supabase"
-          >
-            <RefreshCw className={cn("w-3.5 h-3.5", syncing && "animate-spin text-blue-400")} />
-            <span className="hidden sm:inline">{syncing ? "Sincronizzo..." : "Sincronizza"}</span>
           </button>
         </div>
       </div>
