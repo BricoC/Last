@@ -803,6 +803,11 @@ pub async fn restore_partial_sqlite_tables(
         active.close().await.map_err(|error| error.to_string())?;
         safety.validate(false).await?;
         safety.install(&safety_path)?;
+        crate::sqlite_backup::rotate_safety_backups_with_prefix(
+            &db_path,
+            "LastData_pre_partial_restore_safety_",
+            5,
+        );
     }
 
     let mut conn = open_database(&db_path, false).await?;
@@ -847,6 +852,10 @@ pub async fn restore_partial_sqlite_tables(
                     continue;
                 }
 
+                let needs_legacy_issuer_backfill = table == "supplier_invoices"
+                    && main_cols.iter().any(|c| c == "issuer_key")
+                    && !src_cols.iter().any(|c| c == "issuer_key");
+
                 let common: Vec<String> = main_cols
                     .into_iter()
                     .filter(|c| src_cols.contains(c))
@@ -854,11 +863,22 @@ pub async fn restore_partial_sqlite_tables(
                 if common.is_empty() {
                     continue;
                 }
-                let cols_sql = common
+                let mut target_cols: Vec<String> = common
                     .iter()
                     .map(|c| format!("\"{}\"", c.replace('"', "\"\"")))
-                    .collect::<Vec<_>>()
-                    .join(", ");
+                    .collect();
+                let mut select_exprs = target_cols.clone();
+                if needs_legacy_issuer_backfill {
+                    target_cols.push("\"issuer_key\"".to_string());
+                    let vat_expr = "UPPER(REPLACE(REPLACE(REPLACE(REPLACE(COALESCE(vat_number,''),' ',''),char(9),''),char(10),''),char(13),''))";
+                    let cf_expr = "UPPER(REPLACE(REPLACE(REPLACE(REPLACE(COALESCE(fiscal_code,''),' ',''),char(9),''),char(10),''),char(13),''))";
+                    let name_expr = "REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(UPPER(TRIM(supplier_name)),'à','À'),'è','È'),'é','É'),'ì','Ì'),'ò','Ò'),'ù','Ù')";
+                    select_exprs.push(format!(
+                        "CASE WHEN {vat_expr} <> '' THEN 'vat:' || CASE WHEN LENGTH({vat_expr}) = 13 AND substr({vat_expr},1,2)='IT' AND substr({vat_expr},3) NOT GLOB '*[^0-9]*' THEN substr({vat_expr},3) ELSE {vat_expr} END WHEN {cf_expr} <> '' THEN 'cf:' || {cf_expr} ELSE 'name:' || {name_expr} END"
+                    ));
+                }
+                let cols_sql = target_cols.join(", ");
+                let select_sql = select_exprs.join(", ");
 
                 sqlx::query(AssertSqlSafe(format!("DELETE FROM main.\"{table}\"")))
                     .execute(&mut conn)
@@ -866,7 +886,7 @@ pub async fn restore_partial_sqlite_tables(
                     .map_err(|e| format!("Errore pulizia tabella {table}: {e}"))?;
 
                 let res = sqlx::query(AssertSqlSafe(format!(
-                    "INSERT INTO main.\"{table}\" ({cols_sql}) SELECT {cols_sql} FROM backup_src.\"{table}\""
+                    "INSERT INTO main.\"{table}\" ({cols_sql}) SELECT {select_sql} FROM backup_src.\"{table}\""
                 )))
                 .execute(&mut conn)
                 .await

@@ -285,11 +285,20 @@ export const OrdersActiveTab: React.FC<OrdersActiveTabProps> = ({
       }
     };
 
+    const handleOrdersWatchdogSync = () => {
+      const editingCells = gridRef.current?.api?.getEditingCells?.() || [];
+      if (editingCells.length === 0) {
+        void loadActiveOrders();
+      }
+    };
+
     window.addEventListener("supabase_update_ordini", handleRemoteUpdate);
+    window.addEventListener("orders-data-updated", handleOrdersWatchdogSync);
     return () => {
       window.removeEventListener("supabase_update_ordini", handleRemoteUpdate);
+      window.removeEventListener("orders-data-updated", handleOrdersWatchdogSync);
     };
-  }, []);
+  }, [loadActiveOrders]);
 
   // Ordinamento intelligente identico a NoManV1:
   // 1. Ordini con fornitore: raggruppati per fornitore (alfabetico) e all'interno per data di creazione crescente

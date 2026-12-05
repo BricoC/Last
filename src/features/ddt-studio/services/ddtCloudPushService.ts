@@ -882,7 +882,7 @@ class DdtCloudPushService {
             errors++;
           }
         } else {
-          const res = await this.upsertSingleDdt(creds, doc, false);
+          const res = await this.upsertSingleDdt(creds, doc, false, Boolean(doc.cloud_restore_requested));
           if (res.success) {
             pushed++;
             handledDocIds.add(doc.id);
@@ -914,7 +914,7 @@ class DdtCloudPushService {
           } else {
             await markOutboxItemRetryError(outboxItem.id, priorFailure.error);
           }
-          break;
+          continue;
         }
         const docs = await db.select<LocalDdtRow[]>(
           `SELECT * FROM ddt_documents WHERE id = $1 LIMIT 1`,
@@ -940,7 +940,7 @@ class DdtCloudPushService {
           }
           continue;
         }
-        const res = await this.upsertSingleDdt(creds, doc, false);
+        const res = await this.upsertSingleDdt(creds, doc, false, Boolean(doc.cloud_restore_requested));
         if (res.success) {
           await markOutboxItemSynced(outboxItem.id);
           pushed++;

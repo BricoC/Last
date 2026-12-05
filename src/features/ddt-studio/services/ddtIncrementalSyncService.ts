@@ -130,7 +130,13 @@ class DdtIncrementalSyncService {
           await ddtRepository.enrichMissingDdtClientData();
         }
       }
-      await OrNumbersRepository.syncOrdersFromSupabase(year).catch(console.warn);
+      const orUpdated = await OrNumbersRepository.syncOrdersFromSupabase(year).catch((err) => {
+        console.warn(err);
+        return false;
+      });
+      if (orUpdated && !pull.added && !pull.updated && !pull.deleted && typeof window !== "undefined") {
+        window.dispatchEvent(new CustomEvent("ddt-data-updated"));
+      }
       const unresolvedGaps: NumberingGapInfo[] = [];
       if (options.includePreviousYear) {
         const db = await getDatabase();

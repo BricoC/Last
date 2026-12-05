@@ -6,6 +6,8 @@ export async function migrateInvoiceIssuerV39(db: MigrationDatabase): Promise<vo
   await migratePendingCloudWritesV31(db);
   await db.addColumnIfMissing("supplier_invoices", "project_url", "TEXT");
 
+  const upperAccent = (expr: string) =>
+    `REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(UPPER(${expr}),'à','À'),'è','È'),'é','É'),'ì','Ì'),'ò','Ò'),'ù','Ù')`;
   const normalized = (column: string) =>
     `UPPER(REPLACE(REPLACE(REPLACE(REPLACE(COALESCE(${column},''),' ',''),char(9),''),char(10),''),char(13),''))`;
   const vat = normalized("vat_number");
@@ -14,7 +16,7 @@ export async function migrateInvoiceIssuerV39(db: MigrationDatabase): Promise<vo
     WHEN LENGTH(${vat}) = 13 AND substr(${vat},1,2)='IT' AND substr(${vat},3) NOT GLOB '*[^0-9]*'
       THEN substr(${vat},3) ELSE ${vat} END
     WHEN ${fiscalCode} <> '' THEN 'cf:' || ${fiscalCode}
-    ELSE 'name:' || UPPER(TRIM(supplier_name)) END`;
+    ELSE 'name:' || ${upperAccent("TRIM(supplier_name)")} END`;
 
   await db.requireEmpty(
     `SELECT printf('%d record', COUNT(*)) FROM supplier_invoices

@@ -90,7 +90,7 @@ export class ElectronicInvoicesService {
       for (const row of rows) {
         const expected = invoiceIssuerKey(row.vat_number, row.fiscal_code, row.supplier_name);
         if (expected !== row.issuer_key) {
-          await db.execute(
+          const updateRes = await db.execute(
             `UPDATE supplier_invoices SET issuer_key = $1
              WHERE id = $2
                AND NOT EXISTS (
@@ -102,6 +102,11 @@ export class ElectronicInvoicesService {
                )`,
             [expected, row.id]
           );
+          if (!updateRes?.rowsAffected) {
+            console.warn(
+              `[ElectronicInvoices] Impossibile normalizzare issuer_key per fattura id=${row.id} (${row.issuer_key} -> ${expected}): possibile duplicato locale.`
+            );
+          }
         }
       }
     } catch {
@@ -518,10 +523,70 @@ export class ElectronicInvoicesService {
 
     let maxTestataId = cursor.lastTestataId;
     let maxRigaId = cursor.lastRigaId;
-    const writes: SqliteWrite[] = [];
+    const headerWrites: SqliteWrite[] = [];
     const remoteInvoices = new Map<string, [string, string, string]>();
+    const newHeaderIds = new Set<string>();
+    const newHeaderIdentities = new Map<string, [string, string, string]>();
     const legacyInvoiceKeys = new Map<string, [string, string, string] | null>();
     let newTestate = 0;
+
+    const pushHeaderWrite = (t: any) => {
+      const issuer = t.issuer_key || invoiceIssuerKey(t.partita_iva, t.codice_fiscale, t.fornitore || "");
+      const identity: [string, string, string] = [
+        issuer, String(t.numero_documento || "").trim(), t.data_documento || "",
+      ];
+      if (t.id != null) remoteInvoices.set(String(t.id), identity);
+      const legacyKey = JSON.stringify([t.fornitore || "", identity[1], identity[2]]);
+      legacyInvoiceKeys.set(legacyKey, legacyInvoiceKeys.has(legacyKey) ? null : identity);
+
+      headerWrites.push({
+        sql: `INSERT INTO supplier_invoices (
+          supplier_name, vat_number, fiscal_code, doc_number, doc_date, year,
+          total_amount, taxable_amount, vat_amount, payment_method, due_date,
+          iban, bank_name, file_name, notes, project_url, issuer_key
+        ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$17,$18)
+        ON CONFLICT(issuer_key, doc_number, doc_date) DO UPDATE SET
+          supplier_name = excluded.supplier_name,
+          vat_number = excluded.vat_number,
+          fiscal_code = excluded.fiscal_code,
+          year = excluded.year,
+          total_amount = excluded.total_amount,
+          taxable_amount = excluded.taxable_amount,
+          vat_amount = excluded.vat_amount,
+          payment_method = excluded.payment_method,
+          due_date = excluded.due_date,
+          iban = excluded.iban,
+          bank_name = excluded.bank_name,
+          file_name = excluded.file_name,
+          notes = excluded.notes,
+          project_url = excluded.project_url
+        WHERE supplier_invoices.cloud_upload_pending = 0
+          AND (supplier_invoices.project_url = excluded.project_url OR supplier_invoices.project_url IS NULL)
+          AND (supplier_invoices.cloud_uploaded_at IS NULL
+            OR julianday(supplier_invoices.cloud_uploaded_at) < julianday($16));`,
+        params: [
+          t.fornitore || "",
+          t.partita_iva || null,
+          t.codice_fiscale || null,
+          String(t.numero_documento || "").trim(),
+          t.data_documento || "",
+          Number(t.anno) || new Date(t.data_documento || "").getFullYear() || 2026,
+          Number(t.totale_documento) || 0,
+          Number(t.imponibile) || 0,
+          Number(t.imposta) || 0,
+          t.tipo_pagamento || null,
+          t.data_scadenza || null,
+          t.iban || null,
+          t.istituto_finanziario || null,
+          t.nome_file || null,
+          t.note || null,
+          startedAt,
+          activeProjectUrl,
+          issuer,
+        ],
+      });
+      return identity;
+    };
 
     while (true) {
       const testateRes = await supabaseFetch(
@@ -535,76 +600,30 @@ export class ElectronicInvoicesService {
       if (!Array.isArray(rawTestate) || rawTestate.length === 0) break;
 
       newTestate += rawTestate.length;
+      const prevMaxTestataId = maxTestataId;
       for (const t of rawTestate) {
         const numericId = Number(t.id);
         if (Number.isFinite(numericId) && numericId > maxTestataId) {
           maxTestataId = numericId;
         }
-        const issuer = t.issuer_key || invoiceIssuerKey(t.partita_iva, t.codice_fiscale, t.fornitore || "");
-        const identity: [string, string, string] = [
-          issuer, String(t.numero_documento || "").trim(), t.data_documento || "",
-        ];
-        if (t.id != null) remoteInvoices.set(String(t.id), identity);
-        const legacyKey = JSON.stringify([t.fornitore || "", identity[1], identity[2]]);
-        legacyInvoiceKeys.set(legacyKey, legacyInvoiceKeys.has(legacyKey) ? null : identity);
-
-        writes.push({
-          sql: `INSERT INTO supplier_invoices (
-            supplier_name, vat_number, fiscal_code, doc_number, doc_date, year,
-            total_amount, taxable_amount, vat_amount, payment_method, due_date,
-            iban, bank_name, file_name, notes, project_url, issuer_key
-          ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$17,$18)
-          ON CONFLICT(issuer_key, doc_number, doc_date) DO UPDATE SET
-            supplier_name = excluded.supplier_name,
-            vat_number = excluded.vat_number,
-            fiscal_code = excluded.fiscal_code,
-            year = excluded.year,
-            total_amount = excluded.total_amount,
-            taxable_amount = excluded.taxable_amount,
-            vat_amount = excluded.vat_amount,
-            payment_method = excluded.payment_method,
-            due_date = excluded.due_date,
-            iban = excluded.iban,
-            bank_name = excluded.bank_name,
-            file_name = excluded.file_name,
-            notes = excluded.notes,
-            project_url = excluded.project_url
-          WHERE supplier_invoices.cloud_upload_pending = 0
-            AND (supplier_invoices.project_url = excluded.project_url OR supplier_invoices.project_url IS NULL)
-            AND (supplier_invoices.cloud_uploaded_at IS NULL
-              OR julianday(supplier_invoices.cloud_uploaded_at) < julianday($16));`,
-          params: [
-            t.fornitore || "",
-            t.partita_iva || null,
-            t.codice_fiscale || null,
-            String(t.numero_documento || "").trim(),
-            t.data_documento || "",
-            Number(t.anno) || new Date(t.data_documento || "").getFullYear() || 2026,
-            Number(t.totale_documento) || 0,
-            Number(t.imponibile) || 0,
-            Number(t.imposta) || 0,
-            t.tipo_pagamento || null,
-            t.data_scadenza || null,
-            t.iban || null,
-            t.istituto_finanziario || null,
-            t.nome_file || null,
-            t.note || null,
-            startedAt,
-            activeProjectUrl,
-            issuer,
-          ],
-        });
+        const identity = pushHeaderWrite(t);
+        if (t.id != null) {
+          newHeaderIds.add(String(t.id));
+          newHeaderIdentities.set(String(t.id), identity);
+        }
       }
-      if (rawTestate.length < pageSize) break;
+      if (rawTestate.length < pageSize || maxTestataId <= prevMaxTestataId) break;
     }
 
     const db = await getDatabase();
     await this.ensureNormalizedLocalIssuerKeys(db);
-    let newRighe = 0;
-    let blockedRigaCursor = false;
+
+    // Scarica le righe incrementali separando il cursore di paginazione (fetchRigaCursor) dal cursore persistito (maxRigaId)
+    let fetchRigaCursor = cursor.lastRigaId;
+    const fetchedRighe: any[] = [];
     while (true) {
       const righeRes = await supabaseFetch(
-        `${cleanUrl}/rest/v1/fatture_elettroniche_righe?select=*&id=gt.${maxRigaId}&order=id.asc&limit=${pageSize}`,
+        `${cleanUrl}/rest/v1/fatture_elettroniche_righe?select=*&id=gt.${fetchRigaCursor}&order=id.asc&limit=${pageSize}`,
         { headers }
       );
       if (!righeRes.ok) {
@@ -613,78 +632,201 @@ export class ElectronicInvoicesService {
       const rawRighe: any[] = await righeRes.json();
       if (!Array.isArray(rawRighe) || rawRighe.length === 0) break;
 
+      const prevFetchCursor = fetchRigaCursor;
       for (const r of rawRighe) {
+        fetchedRighe.push(r);
         const numericId = Number(r.id);
-        let identity: [string, string, string] | null | undefined =
-          r.invoice_id != null
-            ? remoteInvoices.get(String(r.invoice_id))
-            : legacyInvoiceKeys.get(
-                JSON.stringify([r.fornitore || "", String(r.numero_documento || "").trim(), r.data_documento || ""])
-              );
-        if (!identity) {
-          const docNum = String(r.numero_documento || "").trim();
-          const docDate = r.data_documento || "";
-          const supplierName = r.fornitore || "";
-          const localMatch = await db.select<{ issuer_key: string; doc_number: string; doc_date: string }[]>(
-            `SELECT issuer_key, doc_number, doc_date FROM supplier_invoices
-             WHERE supplier_name = $1 AND doc_number = $2 AND doc_date = $3
-               AND (project_url = $4 OR project_url IS NULL)
-             LIMIT 1`,
-            [supplierName, docNum, docDate, activeProjectUrl]
-          );
-          if (localMatch[0]?.issuer_key) {
-            identity = [localMatch[0].issuer_key, localMatch[0].doc_number, localMatch[0].doc_date];
+        if (Number.isFinite(numericId) && numericId > fetchRigaCursor) {
+          fetchRigaCursor = numericId;
+        }
+      }
+      if (rawRighe.length < pageSize || fetchRigaCursor <= prevFetchCursor) break;
+    }
+
+    // Recupera le testate mancanti (es. fatture esistenti sostituite con last_replace_supplier_invoice_v2 o inserite concorrentemente)
+    const missingHeaderIds = Array.from(
+      new Set(
+        fetchedRighe
+          .filter((r) => r.invoice_id != null && !remoteInvoices.has(String(r.invoice_id)))
+          .map((r) => String(r.invoice_id))
+      )
+    );
+    const replacedHeaderIds = new Set<string>();
+    const replacedIdentities = new Map<string, [string, string, string]>();
+    for (let i = 0; i < missingHeaderIds.length; i += 100) {
+      const chunk = missingHeaderIds.slice(i, i + 100);
+      const encodedIds = chunk.map((id) => encodeURIComponent(id)).join(",");
+      const extraHeadersRes = await supabaseFetch(
+        `${cleanUrl}/rest/v1/fatture_elettroniche_testate?select=*&id=in.(${encodedIds})`,
+        { headers }
+      );
+      if (!extraHeadersRes.ok) {
+        throw new Error(`Errore fetch testate collegate: HTTP ${extraHeadersRes.status}`);
+      }
+      const extraHeaders: any[] = await extraHeadersRes.json();
+      if (Array.isArray(extraHeaders)) {
+        for (const t of extraHeaders) {
+          const identity = pushHeaderWrite(t);
+          if (t.id != null) {
+            const idStr = String(t.id);
+            replacedHeaderIds.add(idStr);
+            replacedIdentities.set(idStr, identity);
           }
         }
-        if (!identity) {
-          blockedRigaCursor = true;
-          continue;
+      }
+    }
+
+    // Per le fatture esistenti sostituite, scarica l'intero set autorevole di righe e sostituisci in blocco in SQLite
+    const replacedAuthoritativeRighe: any[] = [];
+    const replacedIdList = Array.from(replacedHeaderIds);
+    for (let i = 0; i < replacedIdList.length; i += 50) {
+      const chunk = replacedIdList.slice(i, i + 50);
+      const encodedIds = chunk.map((id) => encodeURIComponent(id)).join(",");
+      let offset = 0;
+      while (true) {
+        const res = await supabaseFetch(
+          `${cleanUrl}/rest/v1/fatture_elettroniche_righe?select=*&invoice_id=in.(${encodedIds})&order=id.asc&limit=${pageSize}&offset=${offset}`,
+          { headers }
+        );
+        if (!res.ok) {
+          throw new Error(`Errore fetch righe fattura sostituita: HTTP ${res.status}`);
         }
+        const batch: any[] = await res.json();
+        if (!Array.isArray(batch) || batch.length === 0) break;
+        replacedAuthoritativeRighe.push(...batch);
+        if (batch.length < pageSize) break;
+        offset += batch.length;
+      }
+    }
+
+    const buildItemInsertWrite = (identity: [string, string, string], r: any, useNotExistsFallback: boolean): SqliteWrite => ({
+      sql: `INSERT INTO supplier_invoice_items (
+        invoice_id, supplier_name, doc_number, doc_date, year, line_number, article_code,
+        description, quantity, unit, unit_price, discount_1, discount_2, discount_3,
+        discounted_price, total_price, vat_rate
+      ) SELECT id,supplier_name,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16
+      FROM supplier_invoices
+      WHERE issuer_key = $1 AND doc_number = $2 AND doc_date = $3
+        AND cloud_upload_pending = 0
+        AND (project_url = $17 OR project_url IS NULL)${
+          useNotExistsFallback
+            ? `
+        AND NOT EXISTS (
+          SELECT 1 FROM supplier_invoice_items existing
+          WHERE existing.invoice_id = supplier_invoices.id
+            AND existing.line_number = $5
+            AND existing.description = $7
+        )`
+            : ""
+        };`,
+      params: [
+        ...identity,
+        Number(r.anno) || new Date(r.data_documento || "").getFullYear() || 2026,
+        Number(r.numero_linea) || 1,
+        r.codice_articolo || null,
+        r.descrizione || "",
+        Number(r.quantita) || 0,
+        r.unita_misura || null,
+        Number(r.prezzo_unitario) || 0,
+        Number(r.sconto_1) || 0,
+        Number(r.sconto_2) || 0,
+        Number(r.sconto_3) || 0,
+        Number(r.prezzo_scontato) || 0,
+        Number(r.prezzo_totale) || 0,
+        r.aliquota_iva !== null && r.aliquota_iva !== undefined && r.aliquota_iva !== "" && Number.isFinite(Number(r.aliquota_iva))
+          ? Number(r.aliquota_iva)
+          : 22,
+        activeProjectUrl,
+      ],
+    });
+
+    const identitiesToReplaceItems: [string, string, string][] = [
+      ...replacedIdentities.values(),
+      ...Array.from(newHeaderIds)
+        .filter((id) => fetchedRighe.some((r) => String(r.invoice_id) === id))
+        .map((id) => newHeaderIdentities.get(id)!)
+        .filter(Boolean),
+    ];
+
+    const deleteWrites: SqliteWrite[] =
+      identitiesToReplaceItems.length > 0
+        ? [
+            {
+              sql: `DELETE FROM supplier_invoice_items WHERE invoice_id IN (
+                SELECT invoice.id FROM supplier_invoices AS invoice
+                JOIN json_each($2) AS imported
+                  ON invoice.issuer_key = json_extract(imported.value,'$[0]')
+                  AND invoice.doc_number = json_extract(imported.value,'$[1]')
+                  AND invoice.doc_date = json_extract(imported.value,'$[2]')
+                WHERE invoice.cloud_upload_pending = 0
+                  AND (invoice.project_url = $1 OR invoice.project_url IS NULL)
+              )`,
+              params: [activeProjectUrl, JSON.stringify(identitiesToReplaceItems)],
+            },
+          ]
+        : [];
+
+    let newRighe = 0;
+    let blockedRigaCursor = false;
+    const itemInsertWrites: SqliteWrite[] = [];
+
+    for (const r of replacedAuthoritativeRighe) {
+      const identity = r.invoice_id != null ? remoteInvoices.get(String(r.invoice_id)) : undefined;
+      if (!identity) continue;
+      itemInsertWrites.push(buildItemInsertWrite(identity, r, false));
+    }
+
+    for (const r of fetchedRighe) {
+      const numericId = Number(r.id);
+      const remoteInvoiceId = r.invoice_id != null ? String(r.invoice_id) : null;
+
+      // Righe di testate sostituite già gestite tramite replacedAuthoritativeRighe
+      if (remoteInvoiceId && replacedHeaderIds.has(remoteInvoiceId)) {
         newRighe++;
         if (!blockedRigaCursor && Number.isFinite(numericId) && numericId > maxRigaId) {
           maxRigaId = numericId;
         }
-
-        writes.push({
-          sql: `INSERT INTO supplier_invoice_items (
-            invoice_id, supplier_name, doc_number, doc_date, year, line_number, article_code,
-            description, quantity, unit, unit_price, discount_1, discount_2, discount_3,
-            discounted_price, total_price, vat_rate
-          ) SELECT id,supplier_name,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16
-          FROM supplier_invoices
-          WHERE issuer_key = $1 AND doc_number = $2 AND doc_date = $3
-            AND cloud_upload_pending = 0
-            AND (project_url = $17 OR project_url IS NULL)
-            AND NOT EXISTS (
-              SELECT 1 FROM supplier_invoice_items existing
-              WHERE existing.invoice_id = supplier_invoices.id
-                AND existing.line_number = $5
-                AND existing.description = $7
-            );`,
-          params: [
-            ...identity,
-            Number(r.anno) || new Date(r.data_documento || "").getFullYear() || 2026,
-            Number(r.numero_linea) || 1,
-            r.codice_articolo || null,
-            r.descrizione || "",
-            Number(r.quantita) || 0,
-            r.unita_misura || null,
-            Number(r.prezzo_unitario) || 0,
-            Number(r.sconto_1) || 0,
-            Number(r.sconto_2) || 0,
-            Number(r.sconto_3) || 0,
-            Number(r.prezzo_scontato) || 0,
-            Number(r.prezzo_totale) || 0,
-            r.aliquota_iva !== null && r.aliquota_iva !== undefined && r.aliquota_iva !== "" && Number.isFinite(Number(r.aliquota_iva))
-              ? Number(r.aliquota_iva)
-              : 22,
-            activeProjectUrl,
-          ],
-        });
+        continue;
       }
-      if (rawRighe.length < pageSize) break;
+
+      let identity: [string, string, string] | null | undefined = remoteInvoiceId
+        ? remoteInvoices.get(remoteInvoiceId)
+        : legacyInvoiceKeys.get(
+            JSON.stringify([r.fornitore || "", String(r.numero_documento || "").trim(), r.data_documento || ""])
+          );
+
+      // Fallback locale solo per righe legacy prive di invoice_id e solo se univoche
+      if (!identity && !remoteInvoiceId) {
+        const docNum = String(r.numero_documento || "").trim();
+        const docDate = r.data_documento || "";
+        const supplierName = r.fornitore || "";
+        const localMatches = await db.select<{ issuer_key: string; doc_number: string; doc_date: string }[]>(
+          `SELECT issuer_key, doc_number, doc_date FROM supplier_invoices
+           WHERE supplier_name = $1 AND doc_number = $2 AND doc_date = $3
+             AND (project_url = $4 OR project_url IS NULL)
+           LIMIT 2`,
+          [supplierName, docNum, docDate, activeProjectUrl]
+        );
+        if (localMatches.length === 1 && localMatches[0]?.issuer_key) {
+          identity = [localMatches[0].issuer_key, localMatches[0].doc_number, localMatches[0].doc_date];
+        }
+      }
+
+      if (!identity) {
+        blockedRigaCursor = true;
+        continue;
+      }
+
+      newRighe++;
+      if (!blockedRigaCursor && Number.isFinite(numericId) && numericId > maxRigaId) {
+        maxRigaId = numericId;
+      }
+
+      const isFromNewHeader = Boolean(remoteInvoiceId && newHeaderIds.has(remoteInvoiceId));
+      itemInsertWrites.push(buildItemInsertWrite(identity, r, !isFromNewHeader));
     }
 
+    const writes: SqliteWrite[] = [...headerWrites, ...deleteWrites, ...itemInsertWrites];
     if (writes.length > 0) {
       await applyLocalDatabaseBatch(writes);
     }

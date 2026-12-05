@@ -202,6 +202,10 @@ export async function markOutboxEntitySynced(
         params.push(maxId);
         sql += ` AND id <= $${params.length}`;
       }
+      if (scope) {
+        params.push(scope);
+        sql += ` AND (project_url IS NULL OR LOWER(RTRIM(TRIM(project_url), '/')) = $${params.length})`;
+      }
       await db.execute(sql, params);
     } else {
       const params: unknown[] = [entity];

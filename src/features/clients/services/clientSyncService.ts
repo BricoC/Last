@@ -584,6 +584,9 @@ export class ClientSyncService {
 
       if (batchWrites.length > 0) {
         await applyLocalDatabaseBatch(batchWrites);
+        if (typeof window !== "undefined") {
+          window.dispatchEvent(new CustomEvent("clients-data-updated"));
+        }
       }
       imported = writes.length;
 

@@ -255,6 +255,7 @@ export function App() {
     // - WebSocket attivo -> verifica di sicurezza ogni 5 minuti (300.000 ms)
     // - WebSocket assente/caduto -> verifica e riallineamento ogni 1 minuto (60.000 ms)
     let adaptiveTimer: number | undefined;
+    let ordersPullInFlight = false;
     const scheduleAdaptiveSync = () => {
       if (disposed) return;
       const wsActive = isSupabaseRealtimeConnected();
@@ -263,6 +264,18 @@ export function App() {
         if (disposed) return;
         runQuickSync();
         if (getSupabaseSessionEmail() && navigator.onLine) {
+          if (!isSupabaseRealtimeConnected() && !ordersPullInFlight) {
+            ordersPullInFlight = true;
+            void import("@/features/orders/services/orderSupabaseService")
+              .then(async ({ orderSupabaseService }) => {
+                await orderSupabaseService.reconcileFullOrdersCache();
+                window.dispatchEvent(new CustomEvent("orders-data-updated"));
+              })
+              .catch(console.warn)
+              .finally(() => {
+                ordersPullInFlight = false;
+              });
+          }
           void import("@/shared/data-layer/unifiedOutboxRunner")
             .then(({ flushAllPendingOutbox }) => flushAllPendingOutbox())
             .catch(console.warn);

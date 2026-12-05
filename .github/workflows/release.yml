@@ -177,7 +177,7 @@ jobs:
         run: cargo audit -f src-tauri/Cargo.lock
 
   publish-tauri:
-    needs: [verify-frontend, verify-rust]
+    needs: [verify-frontend, verify-rust, verify-supabase-migrations]
     if: startsWith(github.ref, 'refs/tags/v')
     permissions:
       contents: write

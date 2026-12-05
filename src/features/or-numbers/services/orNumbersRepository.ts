@@ -131,9 +131,9 @@ export class OrNumbersRepository {
     });
   }
 
-  private static inFlightOrderSyncs = new Map<string, Promise<void>>();
+  private static inFlightOrderSyncs = new Map<string, Promise<boolean>>();
 
-  public static async syncOrdersFromSupabase(year: number, month?: number): Promise<void> {
+  public static async syncOrdersFromSupabase(year: number, month?: number): Promise<boolean> {
     const key = `${year}:${month ?? "all"}`;
     const existing = this.inFlightOrderSyncs.get(key);
     if (existing) return existing;
@@ -144,10 +144,11 @@ export class OrNumbersRepository {
     return task;
   }
 
-  private static async executeSyncOrdersFromSupabase(year: number, month?: number): Promise<void> {
+  private static async executeSyncOrdersFromSupabase(year: number, month?: number): Promise<boolean> {
+    let anyUpdated = false;
     try {
       const configRes = await invoke<{ config: { projectUrl: string; anonKey: string } | null }>("load_supabase_config").catch(() => null);
-      if (!configRes?.config?.projectUrl || !configRes?.config?.anonKey) return;
+      if (!configRes?.config?.projectUrl || !configRes?.config?.anonKey) return false;
 
       const activeProjectUrl = normalizeSupabaseProjectUrl(configRes.config.projectUrl);
       const url = new URL("/rest/v1/ddt", configRes.config.projectUrl.replace(/\/$/, ""));
@@ -180,7 +181,7 @@ export class OrNumbersRepository {
         for (const d of remoteDdts) {
           const ord = (d.nr_vs_ordine || "").trim();
           if (ord) {
-            await db.execute(
+            const updateRes = await db.execute(
               `UPDATE ddt_documents 
                SET order_reference = $1 
                WHERE (id = $2 OR (doc_number = $3 AND year = $4 AND COALESCE(series, '') = ''))
@@ -189,12 +190,15 @@ export class OrNumbersRepository {
                  AND (order_reference IS NULL OR TRIM(order_reference) = '' OR TRIM(order_reference) <> $1)`,
               [ord, d.id, d.numero, d.anno, activeProjectUrl]
             );
+            if (updateRes?.rowsAffected) anyUpdated = true;
           }
         }
         if (remoteDdts.length < 1000) break;
       }
+      return anyUpdated;
     } catch (e) {
       console.warn("[OrNumbersRepository] Sync orders da Supabase warning:", e);
+      return anyUpdated;
     }
   }
 

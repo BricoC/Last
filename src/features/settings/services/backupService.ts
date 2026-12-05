@@ -831,6 +831,23 @@ export async function restorePartialDatabaseAreas(
       sourceFilePath: filePath,
       tables,
     });
+    const db = await getDatabase();
+    if (categoryIds.includes("ddt")) {
+      for (const stateTbl of ["ddt_pull_state", "ddt_pull_seen", "ddt_pull_deferred"]) {
+        await db.execute(`DELETE FROM ${stateTbl}`).catch(() => {});
+      }
+    }
+    if (categoryIds.includes("price_lists")) {
+      await db.execute("DELETE FROM price_list_pull_state").catch(() => {});
+    }
+    if (categoryIds.includes("orders")) {
+      const { orderSupabaseService } = await import("@/features/orders/services/orderSupabaseService");
+      orderSupabaseService.invalidateOfflineQueueCache();
+    }
+    if (categoryIds.includes("settings")) {
+      const { clearCompanySettingsCache } = await import("@/features/settings/companySettingsRepository");
+      clearCompanySettingsCache();
+    }
     return { success: true, restoredRows: Number(restoredRows) || 0 };
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);

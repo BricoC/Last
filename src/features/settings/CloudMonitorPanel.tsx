@@ -48,6 +48,7 @@ export const CloudMonitorPanel: React.FC = () => {
   const [showToken, setShowToken] = useState(false);
   const [savingToken, setSavingToken] = useState(false);
   const [tokenFeedback, setTokenFeedback] = useState<{ type: "ok" | "err"; text: string } | null>(null);
+  const [outboxFeedback, setOutboxFeedback] = useState<{ type: "ok" | "err"; text: string } | null>(null);
 
   const loadAll = useCallback(async (isInitial = false) => {
     if (!isTauri()) {
@@ -99,10 +100,27 @@ export const CloudMonitorPanel: React.FC = () => {
 
   const handleFlushOutbox = useCallback(async () => {
     setFlushingOutbox(true);
+    setOutboxFeedback(null);
     try {
-      await flushAllPendingOutbox();
+      const res = await flushAllPendingOutbox();
+      const failed = Object.entries(res.results)
+        .filter(([, status]) => status === "error")
+        .map(([entity]) => entity);
+      if (failed.length > 0) {
+        setOutboxFeedback({
+          type: "err",
+          text: `Invio parziale o non riuscito per: ${failed.join(", ")}. Verifica connessione e conflitti.`,
+        });
+      } else {
+        setOutboxFeedback({
+          type: "ok",
+          text: "Coda locale sincronizzata con Supabase.",
+        });
+      }
       await loadAll(false);
     } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      setOutboxFeedback({ type: "err", text: `Errore svuotamento coda: ${msg}` });
       console.error("[CloudMonitorPanel] Errore svuotamento outbox:", err);
     } finally {
       setFlushingOutbox(false);
@@ -440,13 +458,25 @@ export const CloudMonitorPanel: React.FC = () => {
           <button
             type="button"
             onClick={() => void handleFlushOutbox()}
-            disabled={flushingOutbox || (outboxSummary?.totalPending ?? 0) === 0}
+            disabled={flushingOutbox || ((outboxSummary?.totalPending ?? 0) === 0 && (outboxSummary?.totalConflicts ?? 0) === 0)}
             className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[var(--card)] hover:bg-[var(--muted)] border border-[var(--border)] text-xs font-medium text-[var(--foreground)] transition-colors disabled:opacity-40 cursor-pointer shrink-0"
           >
             <Send className={cn("w-3.5 h-3.5", flushingOutbox && "animate-pulse")} />
             {flushingOutbox ? "Invio in corso..." : "Svuota Coda Ora"}
           </button>
         </div>
+        {outboxFeedback && (
+          <div
+            className={cn(
+              "rounded-lg border px-3 py-2 text-xs",
+              outboxFeedback.type === "err"
+                ? "border-red-500/40 bg-red-950/30 text-red-300"
+                : "border-emerald-500/40 bg-emerald-950/30 text-emerald-300"
+            )}
+          >
+            {outboxFeedback.text}
+          </div>
+        )}
       </div>
 
       {/* 3. Tabella Confronto Dettagliato Cloud vs SQLite Locale */}

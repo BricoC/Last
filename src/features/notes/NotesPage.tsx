@@ -1060,7 +1060,10 @@ const NOTES_DOMPURIFY_CONFIG = {
             <div
               className="note-print-content"
               dangerouslySetInnerHTML={{
-                __html: DOMPurify.sanitize(editorRef.current?.innerHTML || activeNote?.content_html || ""),
+                __html: DOMPurify.sanitize(
+                  editorRef.current?.innerHTML || activeNote?.content_html || "",
+                  NOTES_DOMPURIFY_CONFIG
+                ),
               }}
             />
           </div>,

@@ -533,7 +533,7 @@ impl StagedSnapshot {
     }
 }
 
-fn rotate_safety_backups(db_path: &Path, max_backups: usize) {
+pub(crate) fn rotate_safety_backups_with_prefix(db_path: &Path, prefix: &str, max_backups: usize) {
     let Some(dir) = db_path.parent() else {
         return;
     };
@@ -545,10 +545,7 @@ fn rotate_safety_backups(db_path: &Path, max_backups: usize) {
         .filter_map(|entry| {
             let path = entry.path();
             let name = path.file_name()?.to_str()?;
-            if path.is_file()
-                && name.starts_with("LastData_pre_restore_safety_")
-                && name.ends_with(".db")
-            {
+            if path.is_file() && name.starts_with(prefix) && name.ends_with(".db") {
                 let mtime = entry
                     .metadata()
                     .and_then(|m| m.modified())
@@ -563,6 +560,10 @@ fn rotate_safety_backups(db_path: &Path, max_backups: usize) {
     for (old_path, _) in files.into_iter().skip(max_backups) {
         let _ = fs::remove_file(old_path);
     }
+}
+
+fn rotate_safety_backups(db_path: &Path, max_backups: usize) {
+    rotate_safety_backups_with_prefix(db_path, "LastData_pre_restore_safety_", max_backups);
 }
 
 pub(crate) async fn replace_active_database(
