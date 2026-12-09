@@ -126,7 +126,7 @@ export async function fetchOfferHistory(params: {
   localId?: string | null;
   limit?: number;
 }): Promise<OfferHistoryResult> {
-  const { offerId, localId, limit = 100 } = params;
+  const { offerId, localId, limit = 20 } = params;
   const hasOfferId = typeof offerId === "number" && Number.isSafeInteger(offerId) && offerId > 0;
   const hasLocalId = typeof localId === "string" && localId.trim().length > 0;
 
@@ -149,7 +149,7 @@ export async function fetchOfferHistory(params: {
 /**
  * Legge da Supabase le ultime modifiche su tutte le offerte.
  */
-export async function fetchGlobalOfferHistory(limit = 120): Promise<OfferHistoryResult> {
+export async function fetchGlobalOfferHistory(limit = 20): Promise<OfferHistoryResult> {
   return queryOfferteLog((url) => {
     url.searchParams.set("limit", String(limit));
   });

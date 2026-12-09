@@ -144,8 +144,9 @@ export const OfferHistoryModal: React.FC<OfferHistoryModalProps> = ({
         ? await fetchOfferHistory({
             offerId: offer.supabase_id,
             localId: offer.id,
+            limit: 20,
           })
-        : await fetchGlobalOfferHistory(120);
+        : await fetchGlobalOfferHistory(20);
 
       setEntries(result.entries);
       setTableMissing(Boolean(result.tableMissing));
@@ -268,7 +269,7 @@ export const OfferHistoryModal: React.FC<OfferHistoryModalProps> = ({
                     <div className="text-[10px] uppercase tracking-wide text-red-400 font-bold mb-1">
                       Prima
                     </div>
-                    <div className="font-mono text-[11px] text-red-100/90 whitespace-pre-wrap break-words max-h-36 overflow-y-auto">
+                    <div className="font-mono text-[11px] text-red-100/90 whitespace-pre-wrap break-words max-h-64 overflow-y-auto">
                       {formatFieldValue(field, change.old)}
                     </div>
                   </div>
@@ -276,7 +277,7 @@ export const OfferHistoryModal: React.FC<OfferHistoryModalProps> = ({
                     <div className="text-[10px] uppercase tracking-wide text-emerald-400 font-bold mb-1">
                       Dopo
                     </div>
-                    <div className="font-mono text-[11px] text-emerald-100/90 whitespace-pre-wrap break-words max-h-36 overflow-y-auto">
+                    <div className="font-mono text-[11px] text-emerald-100/90 whitespace-pre-wrap break-words max-h-64 overflow-y-auto">
                       {formatFieldValue(field, change.new)}
                     </div>
                   </div>
@@ -314,7 +315,7 @@ export const OfferHistoryModal: React.FC<OfferHistoryModalProps> = ({
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="w-full max-w-3xl max-h-[85vh] flex flex-col rounded-2xl border border-[var(--border)] bg-[var(--card)] shadow-2xl overflow-hidden">
+      <div className="w-[95vw] max-w-[1400px] h-[90vh] flex flex-col rounded-2xl border border-[var(--border)] bg-[var(--card)] shadow-2xl overflow-hidden">
         {/* Header */}
         <div className="flex items-center justify-between px-5 py-3.5 border-b border-[var(--border)] bg-[var(--background)]/70 shrink-0">
           <div className="flex items-center gap-2.5 min-w-0">
