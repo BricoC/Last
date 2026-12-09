@@ -418,102 +418,146 @@ impl Drop for TempFilesGuard {
 }
 
 #[tauri::command]
-fn print_ddt_silent(images_bytes: Vec<Vec<u8>>, copies: u32) -> Result<(), String> {
+async fn print_ddt_silent(images_bytes: Vec<Vec<u8>>, copies: u32) -> Result<(), String> {
     if images_bytes.is_empty() {
         return Err("Nessuna pagina da stampare".to_string());
     }
 
-    let temp_dir = std::env::temp_dir();
-    let mut guard = TempFilesGuard(Vec::new());
+    tauri::async_runtime::spawn_blocking(move || -> Result<(), String> {
+        let temp_dir = std::env::temp_dir();
+        let mut guard = TempFilesGuard(Vec::new());
 
-    for (i, img) in images_bytes.iter().enumerate() {
-        let file_path = write_unique_temp_file(&temp_dir, &format!("_ddt_print_{i}"), ".png", img)?;
-        guard.0.push(file_path);
-    }
+        for (i, img) in images_bytes.iter().enumerate() {
+            let ext = if img.starts_with(&[0xFF, 0xD8, 0xFF]) {
+                ".jpg"
+            } else {
+                ".png"
+            };
+            let file_path = write_unique_temp_file(&temp_dir, &format!("_ddt_print_{i}"), ext, img)?;
+            guard.0.push(file_path);
+        }
 
-    let actual_copies = copies.clamp(1, 50);
+        let actual_copies = copies.clamp(1, 50);
 
-    #[cfg(target_os = "windows")]
-    {
-        use base64::{engine::general_purpose, Engine as _};
-        let paths_strings: Vec<String> = guard
-            .0
-            .iter()
-            .map(|p| p.to_string_lossy().to_string())
-            .collect();
-        let paths_json = serde_json::to_string(&paths_strings)
-            .map_err(|e| format!("Errore serializzazione percorsi stampa: {}", e))?;
-        let paths_b64 = general_purpose::STANDARD.encode(&paths_json);
+        #[cfg(target_os = "windows")]
+        {
+            use base64::{engine::general_purpose, Engine as _};
+            let paths_joined = guard
+                .0
+                .iter()
+                .map(|p| p.to_string_lossy().to_string())
+                .collect::<Vec<String>>()
+                .join("\n");
+            let paths_b64 = general_purpose::STANDARD.encode(&paths_joined);
 
-        let ps_script = format!(
-            r#"
+            let ps_script = format!(
+                r#"
 function _d($s) {{ [System.Text.Encoding]::UTF8.GetString([System.Convert]::FromBase64String($s)) }}
 Add-Type -AssemblyName System.Drawing
 
-$imagePaths = @(ConvertFrom-Json (_d '{paths_b64}'))
-$copies = {actual_copies}
+$probeDoc = New-Object System.Drawing.Printing.PrintDocument
+$defaultPrinter = $probeDoc.PrinterSettings.PrinterName
+$isValidPrinter = $probeDoc.PrinterSettings.IsValid
+$probeDoc.Dispose()
 
-for ($copyIdx = 1; $copyIdx -le $copies; $copyIdx++) {{
-    $doc = New-Object System.Drawing.Printing.PrintDocument
-    $doc.PrintController = New-Object System.Drawing.Printing.StandardPrintController
-    $doc.DefaultPageSettings.Margins = New-Object System.Drawing.Printing.Margins(0, 0, 0, 0)
-    $doc.OriginAtMargins = $false
-    $doc.PrinterSettings.Duplex = [System.Drawing.Printing.Duplex]::Simplex
+$virtualPattern = 'Microsoft Print to PDF|Microsoft XPS Document Writer|OneNote|^Fax$|^PDF$'
+$targetPrinter = $null
 
-    foreach ($ps in $doc.PrinterSettings.PaperSizes) {{
-        if ($ps.PaperName -like '*A4*') {{
-            $doc.DefaultPageSettings.PaperSize = $ps
-            break
+if ($isValidPrinter -and -not [string]::IsNullOrWhiteSpace($defaultPrinter) -and ($defaultPrinter -notmatch $virtualPattern)) {{
+    $targetPrinter = $defaultPrinter
+}} else {{
+    $physicalPrinters = @()
+    foreach ($pName in [System.Drawing.Printing.PrinterSettings]::InstalledPrinters) {{
+        if ($pName -notmatch $virtualPattern) {{
+            $testDoc = New-Object System.Drawing.Printing.PrintDocument
+            $testDoc.PrinterSettings.PrinterName = $pName
+            $ok = $testDoc.PrinterSettings.IsValid
+            $testDoc.Dispose()
+            if ($ok) {{
+                $physicalPrinters += $pName
+            }}
         }}
     }}
 
-    $script:pageIndex = 0
-    $doc.add_PrintPage({{
-        param($sender, $e)
-        if ($script:pageIndex -lt $imagePaths.Count) {{
-            $imgPath = $imagePaths[$script:pageIndex]
-            if (Test-Path -LiteralPath $imgPath) {{
-                $img = [System.Drawing.Image]::FromFile($imgPath)
+    if ($physicalPrinters.Count -gt 0) {{
+        $preferred = $physicalPrinters | Where-Object {{ $_ -match 'Brother' }} | Select-Object -First 1
+        if ($preferred) {{
+            $targetPrinter = $preferred
+        }} else {{
+            $targetPrinter = $physicalPrinters[0]
+        }}
+    }}
+}}
+
+if ([string]::IsNullOrWhiteSpace($targetPrinter)) {{
+    [Console]::Error.WriteLine("Nessuna stampante fisica valida trovata in Windows (predefinita attuale: '$defaultPrinter').")
+    exit 3
+}}
+
+[string[]]$imagePaths = @((_d '{paths_b64}') -split "`n" | ForEach-Object {{ $_.Trim() }} | Where-Object {{ $_ -ne '' }})
+$copies = {actual_copies}
+
+for ($copyIdx = 1; $copyIdx -le $copies; $copyIdx++) {{
+    foreach ($imgPath in $imagePaths) {{
+        $doc = New-Object System.Drawing.Printing.PrintDocument
+        $doc.PrinterSettings.PrinterName = $targetPrinter
+        $doc.PrintController = New-Object System.Drawing.Printing.StandardPrintController
+        $doc.DefaultPageSettings.Margins = New-Object System.Drawing.Printing.Margins(0, 0, 0, 0)
+        $doc.OriginAtMargins = $false
+        $doc.PrinterSettings.Duplex = [System.Drawing.Printing.Duplex]::Simplex
+
+        foreach ($ps in $doc.PrinterSettings.PaperSizes) {{
+            if ($ps.PaperName -like '*A4*') {{
+                $doc.DefaultPageSettings.PaperSize = $ps
+                break
+            }}
+        }}
+
+        $currentPath = $imgPath
+        $doc.add_PrintPage({{
+            param($sender, $e)
+            if (Test-Path -LiteralPath $currentPath) {{
+                $img = [System.Drawing.Image]::FromFile($currentPath)
                 $hX = $e.PageSettings.HardMarginX
                 $hY = $e.PageSettings.HardMarginY
                 $e.Graphics.TranslateTransform(-$hX, -$hY)
                 $e.Graphics.DrawImage($img, 0, 0, $e.PageBounds.Width, $e.PageBounds.Height)
                 $img.Dispose()
             }}
-            $script:pageIndex++
-            $e.HasMorePages = ($script:pageIndex -lt $imagePaths.Count)
-        }} else {{
             $e.HasMorePages = $false
-        }}
-    }})
+        }}.GetNewClosure())
 
-    $doc.Print()
-    $doc.Dispose()
+        $doc.Print()
+        $doc.Dispose()
+    }}
 }}
 "#
-        );
+            );
 
-        let mut cmd = Command::new("powershell");
-        cmd.args([
-            "-NoProfile",
-            "-NonInteractive",
-            "-ExecutionPolicy",
-            "Bypass",
-            "-Command",
-            &ps_script,
-        ]);
-        cmd.creation_flags(0x08000000); // CREATE_NO_WINDOW
+            let mut cmd = Command::new("powershell");
+            cmd.args([
+                "-NoProfile",
+                "-NonInteractive",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-Command",
+                &ps_script,
+            ]);
+            cmd.creation_flags(0x08000000); // CREATE_NO_WINDOW
 
-        let output = cmd
-            .output()
-            .map_err(|e| format!("Errore esecuzione comando di stampa: {}", e))?;
-        if !output.status.success() {
-            let stderr = String::from_utf8_lossy(&output.stderr);
-            return Err(format!("Errore PowerShell durante la stampa: {}", stderr));
+            let output = cmd
+                .output()
+                .map_err(|e| format!("Errore esecuzione comando di stampa: {}", e))?;
+            if !output.status.success() {
+                let stderr = String::from_utf8_lossy(&output.stderr);
+                return Err(format!("Errore PowerShell durante la stampa: {}", stderr.trim()));
+            }
         }
-    }
 
-    Ok(())
+        Ok(())
+    })
+    .await
+    .map_err(|e| format!("Errore thread di stampa: {}", e))?
 }
 
 #[tauri::command]

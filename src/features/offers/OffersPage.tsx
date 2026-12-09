@@ -22,6 +22,7 @@ import {
   Check,
   Zap,
   Printer,
+  History,
 } from "lucide-react";
 import type { OfferRecord, OfferStatus } from "./types/offer";
 import { OFFER_STATUSES, OFFER_STATUS_STYLES } from "./types/offer";
@@ -29,6 +30,7 @@ import { offersRepository } from "./services/offersRepository";
 import { offersSyncService } from "./services/offersSyncService";
 import { OfferEditModal } from "./components/OfferEditModal";
 import { OffersTrashModal } from "./components/OffersTrashModal";
+import { OfferHistoryModal } from "./components/OfferHistoryModal";
 import { OfferAttachmentsStrip } from "./components/OfferAttachmentsStrip";
 import {
   listAllOfferAttachments,
@@ -91,6 +93,12 @@ export const OffersPage: React.FC<{ windowId?: string }> = ({ windowId }) => {
   // Stato Cestino Offerte (max 10 elementi)
   const [showTrashModal, setShowTrashModal] = useState(false);
   const [trashCount, setTrashCount] = useState(0);
+
+  // Stato Storico Modifiche (singola offerta o globale)
+  const [historyModalState, setHistoryModalState] = useState<{
+    isOpen: boolean;
+    offer: OfferRecord | null;
+  }>({ isOpen: false, offer: null });
 
   // Monitoraggio modifiche non salvate per chiusura finestra / tab
   const isOfferModalDirtyRef = useRef(false);
@@ -609,6 +617,17 @@ export const OffersPage: React.FC<{ windowId?: string }> = ({ windowId }) => {
             <span>Nuova Offerta</span>
           </button>
 
+          {/* Bottone Storico Modifiche (Cloud Supabase) */}
+          <button
+            type="button"
+            onClick={() => setHistoryModalState({ isOpen: true, offer: null })}
+            className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-[var(--border)] bg-[var(--background)] hover:bg-[var(--card)] text-xs text-[var(--muted-foreground)] hover:text-white transition-colors cursor-pointer"
+            title="Storico modifiche offerte (Supabase)"
+          >
+            <History className="w-3.5 h-3.5 text-blue-400" />
+            <span className="hidden sm:inline">Storico</span>
+          </button>
+
           {/* Bottone Cestino Offerte (max 10 elementi) */}
           <button
             type="button"
@@ -986,6 +1005,15 @@ export const OffersPage: React.FC<{ windowId?: string }> = ({ windowId }) => {
 
                     <button
                       type="button"
+                      onClick={() => setHistoryModalState({ isOpen: true, offer: item })}
+                      className="p-1.5 rounded border border-[var(--border)]/70 bg-[var(--background)] hover:bg-[var(--card)] text-[var(--muted-foreground)] hover:text-blue-400 transition-colors cursor-pointer"
+                      title="Storico modifiche offerta"
+                    >
+                      <History className="w-3.5 h-3.5" />
+                    </button>
+
+                    <button
+                      type="button"
                       onClick={() => handleOpenEdit(item)}
                       className="p-1.5 rounded border border-[var(--border)]/70 bg-[var(--background)] hover:bg-[var(--card)] text-[var(--muted-foreground)] hover:text-white transition-colors cursor-pointer"
                       title="Modifica offerta"
@@ -1113,6 +1141,13 @@ export const OffersPage: React.FC<{ windowId?: string }> = ({ windowId }) => {
           void loadData();
           void loadTrashCount();
         }}
+      />
+
+      {/* 6. Modale Storico Modifiche Offerte (Supabase) */}
+      <OfferHistoryModal
+        isOpen={historyModalState.isOpen}
+        offer={historyModalState.offer}
+        onClose={() => setHistoryModalState({ isOpen: false, offer: null })}
       />
 
       {/* Easter Egg MGS Alert Overlay */}

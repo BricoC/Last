@@ -3,6 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { DdtDocument } from "../models/ddt";
 import {
   buildA4PdfFromElements,
+  captureA4PageToJpeg,
   ensureDocumentFontsReady,
   getCachedFontEmbedCss,
 } from "@/shared/utils/a4PdfCapture";
@@ -272,7 +273,12 @@ export async function executeDdtPrint(
 
   const imagesBytes: number[][] = [];
   for (let i = 0; i < pages.length; i++) {
-    const dataUrl = await capturePageToPng(pages[i]);
+    const dataUrl = await captureA4PageToJpeg(pages[i], {
+      pixelRatio: 2.0,
+      quality: 0.94,
+      excludeClass: "ddt-no-print",
+      cacheKey: "ddt-a4",
+    });
     const bytes = dataUrlToBytes(dataUrl);
     imagesBytes.push(bytes);
   }
@@ -280,6 +286,10 @@ export async function executeDdtPrint(
   try {
     await invoke("print_ddt_silent", { imagesBytes, copies: actualCopies });
   } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err || "");
+    if (msg.includes("stampante") || msg.includes("PowerShell")) {
+      throw new Error(msg);
+    }
     console.warn("Tauri print_ddt_silent fallito, fallback a window.print():", err);
     window.print();
   }

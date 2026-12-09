@@ -4,6 +4,7 @@ import SUPABASE_INVOICE_IDENTITY_SQL from "./supabaseInvoiceIdentity.sql?raw";
 import SUPABASE_PRICE_LIST_REVISIONS_SQL from "./supabasePriceListRevisions.sql?raw";
 import SUPABASE_STATION_ACCESS_SQL from "./supabaseStationAccess.sql?raw";
 import SUPABASE_OFFLINE_WRITES_SQL from "./supabaseOfflineWrites.sql?raw";
+import SUPABASE_OFFERS_HISTORY_SQL from "./supabaseOffersHistory.sql?raw";
 import { supabaseFetch } from "@/shared/services/supabaseSession";
 /**
  * Schema SQL completo per inizializzare da zero un nuovo progetto Supabase per Last,
@@ -483,6 +484,7 @@ CREATE TABLE IF NOT EXISTS public.riba_pagamenti (
   + SUPABASE_DDT_CONSISTENCY_SQL.replace(/^(?:BEGIN|COMMIT);\r?$/gm, "")
   + SUPABASE_QUOTE_NUMBERING_SQL.replace(/^(?:BEGIN|COMMIT);\r?$/gm, "")
   + SUPABASE_PRICE_LIST_REVISIONS_SQL.replace(/^(?:BEGIN|COMMIT);\r?$/gm, "")
+  + SUPABASE_OFFERS_HISTORY_SQL.replace(/^(?:BEGIN|COMMIT);\r?$/gm, "")
   + SUPABASE_INVOICE_IDENTITY_SQL.replace(/^BEGIN;\r?$/m, "");
 
 export type SchemaCheckStatus = "ok" | "missing_tables" | "offline" | "unconfigured";

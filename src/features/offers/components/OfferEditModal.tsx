@@ -14,12 +14,14 @@ import {
   Plus,
   Paperclip,
   Upload,
+  History,
 } from "lucide-react";
 import type { OfferRecord, OfferStatus } from "../types/offer";
 import { OFFER_STATUSES, OFFER_STATUS_STYLES } from "../types/offer";
 import { cn } from "@/shared/utils/cn";
 import { UnsavedChangesModal } from "@/shared/components/ui/UnsavedChangesModal";
 import { OfferAttachmentsStrip } from "./OfferAttachmentsStrip";
+import { OfferHistoryModal } from "./OfferHistoryModal";
 import {
   deleteOfferAttachment,
   deleteOfferAttachmentsDir,
@@ -85,6 +87,7 @@ export const OfferEditModal: React.FC<OfferEditModalProps> = ({
   const [attachments, setAttachments] = useState<OfferAttachmentMeta[]>([]);
   const [attachmentError, setAttachmentError] = useState<string | null>(null);
   const [isDraggingFiles, setIsDraggingFiles] = useState(false);
+  const [showHistoryModal, setShowHistoryModal] = useState(false);
 
   const initialSnapshotRef = useRef<string>("");
   const initialAttachmentKeysRef = useRef<string>("");
@@ -115,6 +118,7 @@ export const OfferEditModal: React.FC<OfferEditModalProps> = ({
       setShowUnsavedConfirm(false);
       setAttachmentError(null);
       setIsDraggingFiles(false);
+      setShowHistoryModal(false);
 
       const targetId = offer ? offer.id : crypto.randomUUID();
       setActiveOfferId(targetId);
@@ -716,6 +720,19 @@ export const OfferEditModal: React.FC<OfferEditModalProps> = ({
                   )}
                 </button>
               )}
+
+              {!isCreate && offer && (
+                <button
+                  type="button"
+                  onClick={() => setShowHistoryModal(true)}
+                  disabled={isSubmitting}
+                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-blue-500/30 text-blue-400 bg-blue-950/30 hover:bg-blue-900/40 text-xs font-medium transition-colors cursor-pointer"
+                  title="Visualizza lo storico modifiche di questa offerta su Supabase"
+                >
+                  <History className="w-3.5 h-3.5" />
+                  <span>Storico</span>
+                </button>
+              )}
             </div>
 
             <div className="flex items-center gap-2.5">
@@ -768,6 +785,14 @@ export const OfferEditModal: React.FC<OfferEditModalProps> = ({
           setShowUnsavedConfirm(false);
         }}
       />
+
+      {offer && (
+        <OfferHistoryModal
+          isOpen={showHistoryModal}
+          offer={offer}
+          onClose={() => setShowHistoryModal(false)}
+        />
+      )}
     </div>
   );
 };

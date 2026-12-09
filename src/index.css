@@ -122,6 +122,8 @@ button, a, [role="button"], .cursor-pointer {
   html, body {
     margin: 0 !important;
     padding: 0 !important;
+    height: auto !important;
+    overflow: visible !important;
     background: #ffffff !important;
     color: #000000 !important;
   }
@@ -131,6 +133,7 @@ button, a, [role="button"], .cursor-pointer {
   }
   /* Mostra SOLO il portale di stampa A4 dedicato */
   #ddt-print-portal,
+  .ddt-print-portal,
   #resoconto-print-portal,
   #note-print-portal,
   #offer-print-portal {
@@ -147,6 +150,7 @@ button, a, [role="button"], .cursor-pointer {
     z-index: 999999 !important;
   }
   #ddt-print-portal *,
+  .ddt-print-portal *,
   #resoconto-print-portal *,
   #note-print-portal *,
   #offer-print-portal * {
