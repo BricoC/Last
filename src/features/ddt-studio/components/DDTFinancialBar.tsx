@@ -47,7 +47,6 @@ export const DDTFinancialBar: React.FC<DDTFinancialBarProps> = ({
     setLocalMarkup(globalMarkup);
   }, [globalMarkup]);
 
-  const isBozza = ddt.status === "bozza" || ddt.doc_number === null;
   const ricavoPositive = (totals.totale_ricavo?.toNumber() ?? 0) >= 0;
 
   return (
@@ -249,22 +248,6 @@ export const DDTFinancialBar: React.FC<DDTFinancialBarProps> = ({
                 </option>
               ))}
             </select>
-          </div>
-        </div>
-
-        {/* Stato Documento */}
-        <div className="flex flex-col items-start">
-          <label className="text-[9.5px] font-bold uppercase text-zinc-400 mb-0.5">
-            Stato
-          </label>
-          <div
-            className={`px-3 py-1 rounded-lg text-xs font-black uppercase tracking-wider ${
-              isBozza
-                ? "bg-amber-500/15 text-amber-400 border border-amber-500/30"
-                : "bg-emerald-500/15 text-emerald-400 border border-emerald-500/30"
-            }`}
-          >
-            {isBozza ? "Bozza" : "Confermato"}
           </div>
         </div>
       </div>

@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from "react";
-import { Building2, MapPin, X, ChevronDown, ChevronUp, SlidersHorizontal, Plus, Check } from "lucide-react";
+import { Building2, MapPin, X, ChevronDown, SlidersHorizontal, Plus, Check } from "lucide-react";
 import { DdtDocument, DdtAccountOrBalance } from "../models/ddt";
 import { Client, ClientDestination } from "@/features/clients/models/client";
 import { clientRepository } from "@/features/clients/services/clientRepository";
@@ -15,12 +15,16 @@ export interface DDTClienteCardProps {
   ddt: Partial<DdtDocument>;
   setDdt: React.Dispatch<React.SetStateAction<Partial<DdtDocument>>>;
   onSilentEnrichDdt?: (updater: (prev: Partial<DdtDocument>) => Partial<DdtDocument>) => void;
+  isExpanded?: boolean;
+  setIsExpanded?: React.Dispatch<React.SetStateAction<boolean>>;
 }
 
 export const DDTClienteCard: React.FC<DDTClienteCardProps> = ({
   ddt,
   setDdt,
   onSilentEnrichDdt,
+  isExpanded: controlledExpanded,
+  setIsExpanded: setControlledExpanded,
 }) => {
   const [clientSearch, setClientSearch] = useState("");
   const [isTyping, setIsTyping] = useState(false);
@@ -28,7 +32,9 @@ export const DDTClienteCard: React.FC<DDTClienteCardProps> = ({
   const [showDropdown, setShowDropdown] = useState(false);
   const [selectedIndex, setSelectedIndex] = useState(0);
   const [selectedClient, setSelectedClient] = useState<Client | null>(null);
-  const [isExpanded, setIsExpanded] = useState(false);
+  const [localExpanded, setLocalExpanded] = useState(false);
+  const isExpanded = controlledExpanded ?? localExpanded;
+  const setIsExpanded = setControlledExpanded ?? setLocalExpanded;
 
   // Modal Nuova Destinazione
   const [isNewDestModalOpen, setIsNewDestModalOpen] = useState(false);
@@ -443,6 +449,7 @@ export const DDTClienteCard: React.FC<DDTClienteCardProps> = ({
               <div className="relative flex items-center">
                 <input
                   ref={inputRef}
+                  data-ddt-client-search="true"
                   type="text"
                   value={isTyping ? clientSearch : (ddt.client_name || "")}
                   onChange={(e) => {
@@ -757,22 +764,19 @@ export const DDTClienteCard: React.FC<DDTClienteCardProps> = ({
           </div>
         </div>
 
-        {/* Destra: Pulsante Tendina Modifica Testata */}
-        <div className="flex items-center gap-2 shrink-0">
-          <button
-            type="button"
-            onClick={() => setIsExpanded(!isExpanded)}
-            className={`flex items-center gap-1.5 px-2.5 py-1 rounded text-xs font-semibold border transition-all cursor-pointer ${
-              isExpanded
-                ? "bg-[var(--primary)] text-white border-[var(--primary)] shadow-sm"
-                : "text-[var(--foreground)] bg-[var(--background)] hover:bg-[var(--border)]/60 border-[var(--border)]"
-            }`}
-            title={isExpanded ? "Chiudi tendina testata (Esc)" : "Apri tendina per modificare tutti i dati testata"}
-          >
-            <SlidersHorizontal className="w-3 h-3" />
-            <span>Modifica Testata</span>
-            {isExpanded ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
-          </button>
+        {/* Destra: Causale di trasporto modificabile al volo */}
+        <div className="flex items-center gap-1.5 shrink-0">
+          <span className="text-[11px] text-[var(--muted-foreground)] font-semibold whitespace-nowrap">
+            Causale:
+          </span>
+          <input
+            type="text"
+            value={ddt.transport_reason ?? "Vendita"}
+            onChange={(e) => setDdt((p) => ({ ...p, transport_reason: e.target.value }))}
+            placeholder="Vendita"
+            className="w-36 px-2 py-0.5 text-xs bg-[var(--background)] border border-[var(--border)] rounded text-[var(--foreground)] placeholder:text-[var(--muted-foreground)]/50 focus:border-[var(--primary)] outline-none font-medium transition-all"
+            title="Causale di trasporto (es. Vendita, Reso, C/Visione...)"
+          />
         </div>
       </div>
 

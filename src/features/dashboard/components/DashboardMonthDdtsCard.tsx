@@ -179,14 +179,18 @@ export const DashboardMonthDdtsCard: React.FC<DashboardMonthDdtsCardProps> = ({
                   <span
                     className={cn(
                       "w-2 h-2 rounded-full",
-                      doc.pricingStatus === "complete_with_margins"
+                      doc.isReso
+                        ? "bg-purple-500"
+                        : doc.pricingStatus === "complete_with_margins"
                         ? "bg-emerald-400"
                         : doc.pricingStatus === "priced_no_margins"
                         ? "bg-amber-400"
                         : "bg-rose-500"
                     )}
                     title={
-                      doc.pricingStatus === "complete_with_margins"
+                      doc.isReso
+                        ? "DDT di reso"
+                        : doc.pricingStatus === "complete_with_margins"
                         ? "Prezzato interamente con margini e IVA"
                         : doc.pricingStatus === "priced_no_margins"
                         ? "Da completare (mancano margini o IVA)"

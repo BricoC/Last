@@ -41,11 +41,17 @@ import {
 
 export interface ProductListPageProps {
   windowId?: string;
+  readOnly?: boolean;
+  modalOpen?: boolean;
 }
 
-export const ProductListPage: React.FC<ProductListPageProps> = ({ windowId }) => {
+export const ProductListPage: React.FC<ProductListPageProps> = ({
+  windowId,
+  readOnly = false,
+  modalOpen,
+}) => {
   const { currentUser } = useUserStore();
-  const canEdit = Boolean(currentUser?.is_admin || currentUser?.can_edit_price_lists);
+  const canEdit = !readOnly && Boolean(currentUser?.is_admin || currentUser?.can_edit_price_lists);
 
   // Visibilità Colonne personalizzata per utente
   const {
@@ -283,6 +289,7 @@ export const ProductListPage: React.FC<ProductListPageProps> = ({ windowId }) =>
 
   // Scorciatoia F4 per ricerca rapida
   useEffect(() => {
+    if (modalOpen === false) return;
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === "F4") {
         e.preventDefault();
@@ -292,7 +299,17 @@ export const ProductListPage: React.FC<ProductListPageProps> = ({ windowId }) =>
     };
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, []);
+  }, [modalOpen]);
+
+  useEffect(() => {
+    if (modalOpen !== true) return;
+    setSearch("");
+    const rafId = requestAnimationFrame(() => {
+      searchInputRef.current?.focus();
+      searchInputRef.current?.select();
+    });
+    return () => cancelAnimationFrame(rafId);
+  }, [modalOpen]);
 
   const searchTokens = useMemo(() => tokenizeSearch(deferredSearch), [deferredSearch]);
 

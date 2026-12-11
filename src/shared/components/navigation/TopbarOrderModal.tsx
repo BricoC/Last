@@ -21,13 +21,16 @@ export const TopbarOrderModal: React.FC<TopbarOrderModalProps> = ({
 }) => {
   const [order, setOrder] = useState<string[]>([]);
   const [activeDragId, setActiveDragId] = useState<string | null>(null);
+  const [isSaving, setIsSaving] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
   const containerRef = useRef<HTMLDivElement>(null);
+  const wasOpenRef = useRef(false);
 
   // Chiusura tramite tasto ESC (stack LIFO globale)
   useEscClose(isOpen, onClose);
 
   useEffect(() => {
-    if (isOpen) {
+    if (isOpen && !wasOpenRef.current) {
       const base = currentOrder && currentOrder.length > 0 ? [...currentOrder] : [...DEFAULT_TOPBAR_ORDER];
       const allModuleIds = modules.map((m) => m.id);
       for (const id of allModuleIds) {
@@ -37,7 +40,9 @@ export const TopbarOrderModal: React.FC<TopbarOrderModalProps> = ({
       }
       setOrder(base.filter((id) => allModuleIds.includes(id)));
       setActiveDragId(null);
+      setSaveError(null);
     }
+    wasOpenRef.current = isOpen;
   }, [isOpen, currentOrder, modules]);
 
   if (!isOpen) return null;
@@ -65,8 +70,16 @@ export const TopbarOrderModal: React.FC<TopbarOrderModalProps> = ({
   };
 
   const handleSave = async () => {
-    await onSaveOrder(order);
-    onClose();
+    setIsSaving(true);
+    setSaveError(null);
+    try {
+      await onSaveOrder(order);
+      onClose();
+    } catch (err) {
+      setSaveError(err instanceof Error ? err.message : "Errore durante il salvataggio dell'ordine");
+    } finally {
+      setIsSaving(false);
+    }
   };
 
   // Pointer Drag Handler (Immune al cursore di divieto del sistema operativo)
@@ -211,12 +224,19 @@ export const TopbarOrderModal: React.FC<TopbarOrderModalProps> = ({
           })}
         </div>
 
+        {saveError && (
+          <div className="mx-4 mb-2 rounded-lg border border-red-500/40 bg-red-500/10 px-3 py-1.5 text-xs text-red-300">
+            {saveError}
+          </div>
+        )}
+
         {/* Footer */}
         <div className="flex items-center justify-between p-3.5 border-t border-[var(--border)] bg-[var(--background)]/40">
           <button
             type="button"
             onClick={handleReset}
-            className="flex items-center space-x-1.5 px-3 py-1.5 rounded-lg text-xs font-medium text-[var(--muted-foreground)] hover:text-[var(--foreground)] hover:bg-[var(--card)] border border-[var(--border)] transition-colors cursor-pointer"
+            disabled={isSaving}
+            className="flex items-center space-x-1.5 px-3 py-1.5 rounded-lg text-xs font-medium text-[var(--muted-foreground)] hover:text-[var(--foreground)] hover:bg-[var(--card)] border border-[var(--border)] transition-colors cursor-pointer disabled:opacity-50"
           >
             <RotateCcw className="w-3.5 h-3.5" />
             <span>Predefinito</span>
@@ -226,17 +246,19 @@ export const TopbarOrderModal: React.FC<TopbarOrderModalProps> = ({
             <button
               type="button"
               onClick={onClose}
-              className="px-3 py-1.5 rounded-lg text-xs font-semibold text-[var(--muted-foreground)] hover:text-[var(--foreground)] hover:bg-[var(--card)] transition-colors cursor-pointer"
+              disabled={isSaving}
+              className="px-3 py-1.5 rounded-lg text-xs font-semibold text-[var(--muted-foreground)] hover:text-[var(--foreground)] hover:bg-[var(--card)] transition-colors cursor-pointer disabled:opacity-50"
             >
               Annulla
             </button>
             <button
               type="button"
               onClick={() => void handleSave()}
-              className="flex items-center space-x-1.5 px-4 py-1.5 rounded-lg bg-[var(--primary)] hover:opacity-90 text-[var(--primary-foreground)] text-xs font-bold transition-all shadow-sm cursor-pointer"
+              disabled={isSaving}
+              className="flex items-center space-x-1.5 px-4 py-1.5 rounded-lg bg-[var(--primary)] hover:opacity-90 text-[var(--primary-foreground)] text-xs font-bold transition-all shadow-sm cursor-pointer disabled:opacity-50"
             >
               <Check className="w-3.5 h-3.5" />
-              <span>Salva Ordine</span>
+              <span>{isSaving ? "Salvataggio..." : "Salva Ordine"}</span>
             </button>
           </div>
         </div>

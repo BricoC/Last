@@ -34,11 +34,17 @@ import {
 
 export interface CustomerPriceListPageProps {
   windowId?: string;
+  readOnly?: boolean;
+  modalOpen?: boolean;
 }
 
-export const CustomerPriceListPage: React.FC<CustomerPriceListPageProps> = ({ windowId }) => {
+export const CustomerPriceListPage: React.FC<CustomerPriceListPageProps> = ({
+  windowId,
+  readOnly = false,
+  modalOpen,
+}) => {
   const { currentUser } = useUserStore();
-  const canEdit = Boolean(currentUser?.is_admin || currentUser?.can_edit_price_lists);
+  const canEdit = !readOnly && Boolean(currentUser?.is_admin || currentUser?.can_edit_price_lists);
 
   // Visibilità Colonne
   const {
@@ -254,6 +260,7 @@ export const CustomerPriceListPage: React.FC<CustomerPriceListPageProps> = ({ wi
 
   // Scorciatoia F4 per ricerca
   useEffect(() => {
+    if (modalOpen === false) return;
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === "F4") {
         e.preventDefault();
@@ -263,7 +270,17 @@ export const CustomerPriceListPage: React.FC<CustomerPriceListPageProps> = ({ wi
     };
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, []);
+  }, [modalOpen]);
+
+  useEffect(() => {
+    if (modalOpen !== true) return;
+    setSearch("");
+    const rafId = requestAnimationFrame(() => {
+      searchInputRef.current?.focus();
+      searchInputRef.current?.select();
+    });
+    return () => cancelAnimationFrame(rafId);
+  }, [modalOpen]);
 
   const searchTokens = useMemo(() => tokenizeSearch(deferredSearch), [deferredSearch]);
 

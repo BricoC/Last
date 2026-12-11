@@ -389,7 +389,6 @@ export const DDTStudioPage: React.FC<{ windowId: string }> = ({ windowId }) => {
     handleEmitDdt,
     handleTheOne,
     handleDuplicateDdt,
-    handleDeleteDdt,
     handleDeleteArchivedDdt,
     handleResolveConflict,
     handleConfirmPrint,
@@ -433,13 +432,29 @@ export const DDTStudioPage: React.FC<{ windowId: string }> = ({ windowId }) => {
     showToast,
   });
 
+  const [isHeaderExpanded, setIsHeaderExpanded] = useState(false);
+
   const isConfirmed = ddt.status === "confermato" && ddt.doc_number !== null;
   const hasDdtContent = Boolean(ddt.client_name?.trim() || items.some(isRowFilled));
   const isTheOneDisabled = Boolean(isConfirmed || isSaving || isPrinting || !hasDdtContent);
 
-  // Scorciatoie tastiera: F4 apre/chiude il pannello ricerca articoli, F3 attiva "The One" (o "Aggiorna DDT" se già confermato e modificato)
+  // Scorciatoie tastiera: F4 pannello ricerca, F3 The One/Aggiorna, Ctrl++ Nuovo DDT, Ctrl+S Stampa
   useEffect(() => {
     const handleGlobalShortcuts = (e: KeyboardEvent) => {
+      if (e.ctrlKey && !e.altKey && (e.key === "+" || e.code === "NumpadAdd" || (e.code === "Equal" && !e.shiftKey))) {
+        e.preventDefault();
+        e.stopPropagation();
+        void handleNewDdt();
+        return;
+      }
+      if (e.ctrlKey && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "s") {
+        e.preventDefault();
+        e.stopPropagation();
+        if (!isPrinting) {
+          setIsPrintCopiesModalOpen(true);
+        }
+        return;
+      }
       if (e.key === "F4") {
         if (isQuantityModalOpenRef.current) {
           e.preventDefault();
@@ -462,7 +477,7 @@ export const DDTStudioPage: React.FC<{ windowId: string }> = ({ windowId }) => {
     };
     window.addEventListener("keydown", handleGlobalShortcuts, true);
     return () => window.removeEventListener("keydown", handleGlobalShortcuts, true);
-  }, [isTheOneDisabled, isConfirmed, isDirty, isSaving, isPrinting, handleTheOne, handleEmitDdt]);
+  }, [isTheOneDisabled, isConfirmed, isDirty, isSaving, isPrinting, handleTheOne, handleEmitDdt, handleNewDdt]);
 
   useEffect(() => registerWindowCloseGuard(windowId, async () => {
     return await promptUnsavedChanges();
@@ -684,7 +699,8 @@ export const DDTStudioPage: React.FC<{ windowId: string }> = ({ windowId }) => {
         onExportPdf={handleExportPdf}
         onGenerateTest48={handleGenerateTest48}
         onDuplicateDdt={handleDuplicateDdt}
-        onDeleteDdt={handleDeleteDdt}
+        isHeaderExpanded={isHeaderExpanded}
+        onToggleHeaderExpanded={() => setIsHeaderExpanded((p) => !p)}
         isAllaPorta={isAllaPorta}
         onToggleAllaPorta={handleToggleAllaPorta}
         isSaving={isSaving}
@@ -728,6 +744,8 @@ export const DDTStudioPage: React.FC<{ windowId: string }> = ({ windowId }) => {
                 <DDTClienteCard
                   ddt={ddt}
                   setDdt={setDdt}
+                  isExpanded={isHeaderExpanded}
+                  setIsExpanded={setIsHeaderExpanded}
                   onSilentEnrichDdt={(updater) => {
                     setDdt((prev) => {
                       const updated = updater(prev);

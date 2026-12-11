@@ -12,6 +12,8 @@ import {
   Minimize2,
   ChevronLeft,
   ChevronRight,
+  ChevronDown,
+  FolderKanban,
   User,
   Cloud,
   Loader2,
@@ -177,6 +179,19 @@ export const ALL_TOPBAR_NAV_MODULES: NavModule[] = [
     ),
   },
   {
+    id: "ddt-archive",
+    title: "Archivio DDT",
+    componentId: "ddt-archive",
+    accentColor: "#14b8a6",
+    icon: (
+      <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+        <rect x="3" y="4" width="18" height="4" rx="1.5" fill="#0d9488" />
+        <rect x="4" y="9" width="16" height="11" rx="2" fill="#14b8a6" />
+        <rect x="9" y="12" width="6" height="2" rx="1" fill="#ccfbf1" />
+      </svg>
+    ),
+  },
+  {
     id: "invoices",
     title: "Fatture Elettroniche",
     componentId: "invoices",
@@ -306,6 +321,26 @@ export const TopNavBar: React.FC = () => {
 
   const [draggedModuleId, setDraggedModuleId] = useState<string | null>(null);
   const [dragOverModuleId, setDragOverModuleId] = useState<string | null>(null);
+  const [isExtraMenuOpen, setIsExtraMenuOpen] = useState(false);
+  const extraMenuRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!isExtraMenuOpen) return;
+    const handleOutside = (e: MouseEvent) => {
+      if (extraMenuRef.current && !extraMenuRef.current.contains(e.target as Node)) {
+        setIsExtraMenuOpen(false);
+      }
+    };
+    const handleEsc = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setIsExtraMenuOpen(false);
+    };
+    document.addEventListener("mousedown", handleOutside);
+    window.addEventListener("keydown", handleEsc);
+    return () => {
+      document.removeEventListener("mousedown", handleOutside);
+      window.removeEventListener("keydown", handleEsc);
+    };
+  }, [isExtraMenuOpen]);
 
   const [isSyncing, setIsSyncing] = useState(false);
   const [gapWarning, setGapWarning] = useState<string | null>(null);
@@ -576,18 +611,67 @@ export const TopNavBar: React.FC = () => {
       const dashIdx = list.indexOf("dashboard");
       list.splice(dashIdx !== -1 ? dashIdx + 1 : 1, 0, "ddt-studio");
     }
+    if (!list.includes("ddt-archive")) {
+      const articlesIdx = list.indexOf("ddt-articles");
+      if (articlesIdx !== -1) {
+        list.splice(articlesIdx + 1, 0, "ddt-archive");
+      } else {
+        const clientListsIdx = list.indexOf("client-lists");
+        if (clientListsIdx !== -1) {
+          list.splice(clientListsIdx, 0, "ddt-archive");
+        } else {
+          list.push("ddt-archive");
+        }
+      }
+    }
     return list;
   }, [userOrder]);
 
+  const TOPBAR_DROPDOWN_IDS = new Set(["notes", "supplier-price-lists", "clients"]);
+
+  const sortByEffectiveOrder = (a: NavModule, b: NavModule) => {
+    const idxA = effectiveOrder.indexOf(a.id);
+    const idxB = effectiveOrder.indexOf(b.id);
+    const posA = idxA === -1 ? 999 : idxA;
+    const posB = idxB === -1 ? 999 : idxB;
+    return posA - posB;
+  };
+
   const visibleModules = [...modules]
-    .filter((mod) => isPageAllowedForUser(currentUser, mod.id))
-    .sort((a, b) => {
-      const idxA = effectiveOrder.indexOf(a.id);
-      const idxB = effectiveOrder.indexOf(b.id);
-      const posA = idxA === -1 ? 999 : idxA;
-      const posB = idxB === -1 ? 999 : idxB;
-      return posA - posB;
+    .filter((mod) => !TOPBAR_DROPDOWN_IDS.has(mod.id) && isPageAllowedForUser(currentUser, mod.id))
+    .sort(sortByEffectiveOrder);
+
+  const dropdownModules = [...modules]
+    .filter((mod) => TOPBAR_DROPDOWN_IDS.has(mod.id) && isPageAllowedForUser(currentUser, mod.id))
+    .sort(sortByEffectiveOrder);
+
+  const activateModule = (mod: NavModule) => {
+    const matchingWindows = windows.filter(
+      (w) => w.componentId === mod.componentId || w.id === mod.id
+    );
+    const isOpen = matchingWindows.length > 0;
+    const activeMatch = matchingWindows.find((w) => w.id === activeWindowId);
+    const isActive = Boolean(activeMatch);
+
+    if (mod.id === "dashboard") {
+      handleDashboardClick();
+    }
+    if (isActive && matchingWindows.length > 1) {
+      const idx = matchingWindows.findIndex((w) => w.id === activeMatch?.id);
+      const nextWin = matchingWindows[(idx + 1) % matchingWindows.length];
+      focusWindow(nextWin.id);
+      return;
+    }
+    if (isOpen && !matchingWindows.some((w) => w.id === mod.id)) {
+      focusWindow(matchingWindows[matchingWindows.length - 1].id);
+      return;
+    }
+    openWindow({
+      id: mod.id,
+      title: mod.title,
+      componentId: mod.componentId,
     });
+  };
 
   const handleDragStart = (e: React.DragEvent, id: string) => {
     setDraggedModuleId(id);
@@ -670,27 +754,6 @@ export const TopNavBar: React.FC = () => {
             const isDragging = draggedModuleId === mod.id;
             const isOver = dragOverModuleId === mod.id;
 
-            const activateModule = () => {
-              if (mod.id === "dashboard") {
-                handleDashboardClick();
-              }
-              if (isActive && matchingWindows.length > 1) {
-                const idx = matchingWindows.findIndex((w) => w.id === activeMatch?.id);
-                const nextWin = matchingWindows[(idx + 1) % matchingWindows.length];
-                focusWindow(nextWin.id);
-                return;
-              }
-              if (isOpen && !matchingWindows.some((w) => w.id === mod.id)) {
-                focusWindow(matchingWindows[matchingWindows.length - 1].id);
-                return;
-              }
-              openWindow({
-                id: mod.id,
-                title: mod.title,
-                componentId: mod.componentId,
-              });
-            };
-
             return (
               <div
                 key={mod.id}
@@ -705,11 +768,11 @@ export const TopNavBar: React.FC = () => {
                   setDraggedModuleId(null);
                   setDragOverModuleId(null);
                 }}
-                onClick={activateModule}
+                onClick={() => activateModule(mod)}
                 onKeyDown={(e) => {
                   if (e.key === "Enter" || e.key === " ") {
                     e.preventDefault();
-                    activateModule();
+                    activateModule(mod);
                   }
                 }}
                 title={`${mod.title}${isOpen ? " (Aperto)" : ""} · Trascina per riordinare`}
@@ -755,6 +818,75 @@ export const TopNavBar: React.FC = () => {
       >
         <ChevronRight className="w-3.5 h-3.5" />
       </button>
+
+      {/* Menu a tendina per Note, Listini Fornitori e Clienti */}
+      {dropdownModules.length > 0 && (() => {
+        const hasActiveDropdownMod = dropdownModules.some((mod) =>
+          windows.some((w) => (w.componentId === mod.componentId || w.id === mod.id) && w.id === activeWindowId)
+        );
+        const hasOpenDropdownMod = dropdownModules.some((mod) =>
+          windows.some((w) => w.componentId === mod.componentId || w.id === mod.id)
+        );
+        return (
+          <div className="relative shrink-0" ref={extraMenuRef}>
+            <button
+              type="button"
+              onClick={() => setIsExtraMenuOpen((p) => !p)}
+              className={cn(
+                "h-7 px-2 rounded-md flex items-center space-x-1 text-xs font-medium border transition-colors cursor-pointer",
+                hasActiveDropdownMod
+                  ? "bg-[var(--background)] text-[var(--foreground)] border-[var(--primary)] font-semibold shadow-sm"
+                  : hasOpenDropdownMod
+                  ? "bg-[var(--background)]/50 text-[var(--foreground)] border-[var(--border)]"
+                  : "bg-transparent text-[var(--muted-foreground)] border-transparent hover:bg-[var(--background)] hover:text-[var(--foreground)]"
+              )}
+              title="Note, Listini Fornitori e Clienti"
+            >
+              <FolderKanban className="w-3.5 h-3.5 text-sky-400" />
+              <span>Altro</span>
+              <ChevronDown className={cn("w-3 h-3 transition-transform", isExtraMenuOpen && "rotate-180")} />
+            </button>
+
+            {isExtraMenuOpen && (
+              <div className="absolute right-0 top-full mt-1 w-48 rounded-lg border border-[var(--border)] bg-[var(--card)] py-1 shadow-xl z-[120]">
+                {dropdownModules.map((mod) => {
+                  const isOpen = windows.some((w) => w.componentId === mod.componentId || w.id === mod.id);
+                  const isActive = windows.some(
+                    (w) => (w.componentId === mod.componentId || w.id === mod.id) && w.id === activeWindowId
+                  );
+                  return (
+                    <button
+                      key={mod.id}
+                      type="button"
+                      onClick={() => {
+                        setIsExtraMenuOpen(false);
+                        activateModule(mod);
+                      }}
+                      className={cn(
+                        "w-full px-3 py-1.5 text-left text-xs flex items-center justify-between transition-colors cursor-pointer",
+                        isActive
+                          ? "bg-[var(--primary)]/15 text-[var(--foreground)] font-semibold"
+                          : "text-[var(--foreground)] hover:bg-[var(--background)]"
+                      )}
+                    >
+                      <span className="flex items-center space-x-2">
+                        {mod.icon}
+                        <span>{mod.title}</span>
+                      </span>
+                      {isOpen && (
+                        <span
+                          className="w-1.5 h-1.5 rounded-full"
+                          style={{ backgroundColor: mod.accentColor ?? "var(--primary)" }}
+                        />
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        );
+      })()}
 
       {/* Sezione Destra: Strumenti Desktop Finestre + Impostazioni */}
       <div className="flex items-center space-x-2 pl-2 shrink-0">

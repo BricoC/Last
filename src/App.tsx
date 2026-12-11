@@ -1,15 +1,17 @@
 import { SUPABASE_SESSION_UPDATED, getSupabaseSessionEmail, isSupabaseRealtimeConnected, restoreSupabaseSession } from "@/shared/services/supabaseSession";
-import { lazy, Suspense, useEffect, type ReactNode } from "react";
+import { lazy, Suspense, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { TopNavBar } from "@/shared/components/navigation/TopNavBar";
 import { DesktopWorkspace } from "@/shared/components/desktop/DesktopWorkspace";
 import { useThemeStore } from "@/shared/stores/useThemeStore";
 import { useUserStore } from "@/shared/stores/useUserStore";
 import { Card } from "@/shared/components/ui/card";
-import { ShieldAlert } from "lucide-react";
+import { ShieldAlert, RotateCcw } from "lucide-react";
 import { isTauri } from "@tauri-apps/api/core";
-import { hasAnyUnsavedChanges, runAllWindowCloseGuards } from "@/shared/stores/useWindowStore";
+import { hasAnyUnsavedChanges, runAllWindowCloseGuards, useWindowStore } from "@/shared/stores/useWindowStore";
 import { isPageAllowedForUser } from "@/shared/services/appUserService";
 import { UserPasswordModal } from "@/shared/components/ui/UserPasswordModal";
+import { QuickLookupModalHost, type QuickLookupKey } from "@/shared/components/ui/QuickLookupModalHost";
+import { useEscClose } from "@/shared/hooks/useEscClose";
 import { AppUpdaterRunner } from "@/shared/components/updater/AppUpdaterRunner";
 import { UpdateReadyModal } from "@/shared/components/updater/UpdateReadyModal";
 import { useDdtBatchExportStore } from "@/features/ddt-studio/stores/useDdtBatchExportStore";
@@ -23,6 +25,7 @@ const SettingsPage = lazy(() => import("@/features/settings/SettingsPage").then(
 const DDTStudioPage = lazy(() => import("@/features/ddt-studio/DDTStudioPage").then((module) => ({ default: module.DDTStudioPage })));
 const DDTListPage = lazy(() => import("@/features/ddt-studio/DDTListPage").then((module) => ({ default: module.DDTListPage })));
 const DDTArticlesPage = lazy(() => import("@/features/ddt-studio/DDTArticlesPage").then((module) => ({ default: module.DDTArticlesPage })));
+const DDTArchivePage = lazy(() => import("@/features/ddt-archive/DDTArchivePage").then((module) => ({ default: module.DDTArchivePage })));
 const ClientListPage = lazy(() => import("@/features/clients/ClientListPage").then((module) => ({ default: module.ClientListPage })));
 const QuoteStudioPage = lazy(() => import("@/features/quotes/QuoteStudioPage").then((module) => ({ default: module.QuoteStudioPage })));
 const ElectronicInvoicesPage = lazy(() => import("@/features/invoices/ElectronicInvoicesPage").then((module) => ({ default: module.ElectronicInvoicesPage })));
@@ -88,6 +91,91 @@ export function App() {
     confirmPasswordSwitch,
     requestSwitchUser,
   } = useUserStore();
+
+  const [quickLookupKey, setQuickLookupKey] = useState<QuickLookupKey | null>(null);
+  const [quickLookupNotice, setQuickLookupNotice] = useState<string | null>(null);
+  const [isReloadConfirmOpen, setIsReloadConfirmOpen] = useState(false);
+  const noticeTimerRef = useRef<number | undefined>(undefined);
+
+  useEscClose(isReloadConfirmOpen, () => setIsReloadConfirmOpen(false));
+
+  // Intercetta F5 per evitare reset accidentali (conferma con Invio, annulla con Esc)
+  useEffect(() => {
+    const handleF5 = (e: KeyboardEvent) => {
+      if (e.key === "F5") {
+        e.preventDefault();
+        e.stopPropagation();
+        setIsReloadConfirmOpen(true);
+        return;
+      }
+      if (isReloadConfirmOpen && e.key === "Enter") {
+        e.preventDefault();
+        e.stopPropagation();
+        window.location.reload();
+      }
+    };
+
+    window.addEventListener("keydown", handleF5, true);
+    return () => window.removeEventListener("keydown", handleF5, true);
+  }, [isReloadConfirmOpen]);
+
+  const showQuickLookupNotice = useCallback((message: string) => {
+    setQuickLookupNotice(message);
+    if (noticeTimerRef.current !== undefined) {
+      window.clearTimeout(noticeTimerRef.current);
+    }
+    noticeTimerRef.current = window.setTimeout(() => {
+      setQuickLookupNotice(null);
+    }, 1800);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (noticeTimerRef.current !== undefined) {
+        window.clearTimeout(noticeTimerRef.current);
+      }
+    };
+  }, []);
+
+  // Scorciatoie globali F6 (Listino Generale), F7 (Archivio DDT Articoli), F8 (Listino Clienti)
+  useEffect(() => {
+    const KEY_TO_COMPONENT: Record<QuickLookupKey, string> = {
+      F6: "price-lists",
+      F7: "ddt-archive",
+      F8: "client-lists",
+    };
+
+    const handleGlobalQuickLookup = (e: KeyboardEvent) => {
+      if (e.key !== "F6" && e.key !== "F7" && e.key !== "F8") return;
+      if (!currentUser || Boolean(pendingPasswordSwitch) || Boolean(loadError && !currentUser)) return;
+
+      e.preventDefault();
+      e.stopPropagation();
+
+      const key = e.key as QuickLookupKey;
+      const targetComponentId = KEY_TO_COMPONENT[key];
+
+      if (!isPageAllowedForUser(currentUser, targetComponentId)) {
+        showQuickLookupNotice("Accesso non consentito a questo modulo");
+        return;
+      }
+
+      const { windows, activeWindowId } = useWindowStore.getState();
+      const activeWin = windows.find((w) => w.id === activeWindowId && !w.isMinimized);
+
+      setQuickLookupKey((prev) => {
+        if (prev === key) return null;
+        if (!prev && activeWin?.componentId === targetComponentId) {
+          showQuickLookupNotice("Sei già in questa pagina");
+          return null;
+        }
+        return key;
+      });
+    };
+
+    window.addEventListener("keydown", handleGlobalQuickLookup, true);
+    return () => window.removeEventListener("keydown", handleGlobalQuickLookup, true);
+  }, [currentUser, pendingPasswordSwitch, loadError, showQuickLookupNotice]);
 
   useEffect(() => {
     // Applica le variabili CSS del tema Grigio L4 all'avvio dell'applicazione
@@ -431,6 +519,8 @@ export function App() {
         return renderLazyPage(<DDTListPage />);
       case "ddt-articles":
         return renderLazyPage(<DDTArticlesPage />);
+      case "ddt-archive":
+        return renderLazyPage(<DDTArchivePage />);
       case "client-lists":
         return renderLazyPage(<CustomerPriceListPage windowId={windowId} />);
       case "clients":
@@ -513,6 +603,49 @@ export function App() {
       {/* Runner Controllo & Download Aggiornamenti Automatici + Modale Riavvio */}
       <AppUpdaterRunner />
       <UpdateReadyModal />
+
+      {/* Popup di consultazione rapida F6 / F7 / F8 */}
+      <QuickLookupModalHost
+        activeKey={quickLookupKey}
+        onClose={() => setQuickLookupKey(null)}
+        noticeMessage={quickLookupNotice}
+      />
+
+      {/* Conferma ricaricamento su pressione F5 */}
+      {isReloadConfirmOpen && (
+        <div
+          className="fixed inset-0 z-[210] flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm"
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) setIsReloadConfirmOpen(false);
+          }}
+        >
+          <div className="w-full max-w-md rounded-xl border border-amber-500/40 bg-[var(--card)] p-5 text-[var(--foreground)] shadow-2xl">
+            <div className="flex items-center gap-2.5 text-amber-400">
+              <RotateCcw className="h-5 w-5 shrink-0" />
+              <h2 className="text-sm font-bold tracking-wide">Stai per resettare il programma</h2>
+            </div>
+            <p className="mt-2.5 text-xs leading-relaxed text-[var(--muted-foreground)]">
+              Hai premuto <kbd className="rounded border border-[var(--border)] bg-[var(--background)] px-1.5 py-0.5 font-mono text-[11px] text-[var(--foreground)]">F5</kbd>. Ricaricando l&apos;applicazione potresti perdere eventuali modifiche non salvate.
+            </p>
+            <div className="mt-4 flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setIsReloadConfirmOpen(false)}
+                className="rounded-md border border-[var(--border)] bg-[var(--background)] px-3 py-1.5 text-xs font-medium text-[var(--foreground)] hover:bg-[var(--muted)] cursor-pointer"
+              >
+                Annulla (Esc)
+              </button>
+              <button
+                type="button"
+                onClick={() => window.location.reload()}
+                className="rounded-md bg-amber-500 px-3 py-1.5 text-xs font-semibold text-black hover:bg-amber-400 cursor-pointer"
+              >
+                Continua (Invio)
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Easter Egg Vault, Illidan Cinematic Overlay, MGS Codec & Street Fighter */}
       {isIllidanPlaying && <Suspense fallback={null}><IllidanCinematicOverlay /></Suspense>}

@@ -146,12 +146,27 @@ export const DDTArticoliTable = forwardRef<DDTArticoliTableHandle, DDTArticoliTa
     },
   }));
 
-  // Shortcut globale F1 per posizionarsi con focus sulla prima cella della prima riga (U.M.)
+  // Shortcut globale F1: passa tra prima riga della tabella (U.M.) e textbox "Seleziona o cerca cliente..."
   useEffect(() => {
     const handleGlobalF1 = (e: KeyboardEvent) => {
       if (e.key === "F1") {
         e.preventDefault();
         e.stopPropagation();
+
+        const clientInput = document.querySelector<HTMLInputElement>('[data-ddt-client-search="true"]');
+        const isClientFocused = Boolean(clientInput && document.activeElement === clientInput);
+        const focusedCell = gridRef.current?.api?.getFocusedCell();
+        const isFirstRowFocused =
+          focusedCell?.rowIndex === 0 &&
+          Boolean(document.activeElement?.closest(".ddt-items-grid"));
+
+        if (!isClientFocused && isFirstRowFocused && clientInput) {
+          gridRef.current?.api?.stopEditing(false);
+          clientInput.focus();
+          clientInput.select();
+          return;
+        }
+
         if (gridRef.current?.api) {
           gridRef.current.api.stopEditing(false);
           gridRef.current.api.ensureIndexVisible(0, "top");

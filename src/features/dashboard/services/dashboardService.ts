@@ -83,6 +83,7 @@ export interface DashboardRecentDdt {
   totalDocument: number;
   hasCompleteMargins: boolean;
   pricingStatus: DdtPricingStatus;
+  isReso?: boolean;
 }
 
 export interface TopArticleItem {
@@ -413,8 +414,9 @@ export class DashboardService {
       destination_address: string | null;
       destination_city: string | null;
       total_document_subunits: number;
+      transport_reason: string | null;
     }[]>(
-      `SELECT id, doc_number, series, doc_date, client_name, destination_name, destination_address, destination_city, total_document_subunits
+      `SELECT id, doc_number, series, doc_date, client_name, destination_name, destination_address, destination_city, total_document_subunits, transport_reason
        FROM ddt_documents
        WHERE deleted_at IS NULL AND doc_number IS NOT NULL AND COALESCE(status, '') NOT IN ('bozza', 'annullato')
        ORDER BY doc_date DESC, doc_number DESC
@@ -474,6 +476,7 @@ export class DashboardService {
         totalDocument: (Number(r.total_document_subunits) || 0) / 100000,
         hasCompleteMargins: pricingStatus === "complete_with_margins",
         pricingStatus,
+        isReso: (r.transport_reason || "").toLowerCase().includes("reso"),
       };
     });
 
@@ -939,8 +942,9 @@ export class DashboardService {
       destination_address: string | null;
       destination_city: string | null;
       total_document_subunits: number;
+      transport_reason: string | null;
     }[]>(
-      `SELECT id, doc_number, series, doc_date, client_name, destination_name, destination_address, destination_city, total_document_subunits
+      `SELECT id, doc_number, series, doc_date, client_name, destination_name, destination_address, destination_city, total_document_subunits, transport_reason
        FROM ddt_documents
        WHERE deleted_at IS NULL AND doc_number IS NOT NULL AND COALESCE(status, '') NOT IN ('bozza', 'annullato')
          AND year = $1
@@ -1003,6 +1007,7 @@ export class DashboardService {
         totalDocument: (Number(r.total_document_subunits) || 0) / 100000,
         hasCompleteMargins: pricingStatus === "complete_with_margins",
         pricingStatus,
+        isReso: (r.transport_reason || "").toLowerCase().includes("reso"),
       };
     });
   }

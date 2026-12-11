@@ -1,5 +1,5 @@
 import React, { useRef, useEffect } from "react";
-import { Plus, Save, Printer, FileText, PanelLeftClose, PanelLeft, CheckCircle2, AlertTriangle, Trash2, Sparkles, DoorOpen } from "lucide-react";
+import { Plus, Save, Printer, FileText, PanelLeftClose, PanelLeft, CheckCircle2, AlertTriangle, Sparkles, DoorOpen, SlidersHorizontal, ChevronDown, ChevronUp } from "lucide-react";
 import { DdtDocument } from "../models/ddt";
 import { cn } from "@/shared/utils/cn";
 import { useEasterEggStore } from "@/shared/easter-eggs/useEasterEggStore";
@@ -23,7 +23,8 @@ export interface DDTStudioHeaderProps {
   onExportPdf: () => void;
   onGenerateTest48?: () => void;
   onDuplicateDdt: () => void;
-  onDeleteDdt: () => void;
+  isHeaderExpanded?: boolean;
+  onToggleHeaderExpanded?: () => void;
   isAllaPorta?: boolean;
   onToggleAllaPorta?: () => void;
   isSaving?: boolean;
@@ -58,7 +59,8 @@ export const DDTStudioHeader: React.FC<DDTStudioHeaderProps> = ({
   onExportPdf,
   onGenerateTest48,
   onDuplicateDdt,
-  onDeleteDdt,
+  isHeaderExpanded = false,
+  onToggleHeaderExpanded,
   isAllaPorta,
   onToggleAllaPorta,
   isSaving = false,
@@ -130,28 +132,12 @@ export const DDTStudioHeader: React.FC<DDTStudioHeaderProps> = ({
         <button
           type="button"
           onClick={onNewDdt}
-          className="h-7 px-2.5 rounded text-xs font-semibold bg-[var(--background)] border border-[var(--border)] hover:border-[var(--primary)] text-[var(--foreground)] flex items-center space-x-1.5 transition-colors cursor-default"
+          title="Nuovo DDT (Ctrl + +)"
+          className="h-7 px-3 rounded text-xs font-bold bg-emerald-500/15 border border-emerald-400/70 hover:bg-emerald-500/25 hover:border-emerald-300 text-emerald-200 flex items-center space-x-1.5 shadow-[0_4px_14px_rgba(16,185,129,0.45)] transition-all cursor-default"
         >
-          <Plus className="w-3.5 h-3.5 text-[var(--primary)]" />
+          <Plus className="w-3.5 h-3.5 text-emerald-300" />
           <span>Nuovo DDT</span>
         </button>
-
-        {onOpenTrash && (
-          <button
-            type="button"
-            onClick={onOpenTrash}
-            className="h-7 px-2.5 rounded text-xs font-semibold bg-[var(--background)] border border-[var(--border)] hover:border-rose-500/80 text-[var(--foreground)] flex items-center space-x-1.5 transition-colors cursor-default"
-            title="Cestino DDT Studio (ultime 15 voci)"
-          >
-            <Trash2 className="w-3.5 h-3.5 text-rose-400" />
-            <span className="hidden sm:inline">Cestino</span>
-            {trashCount > 0 && (
-              <span className="px-1.5 py-0.2 rounded-full bg-rose-500/20 text-rose-300 text-[10px] font-mono font-bold">
-                {trashCount}
-              </span>
-            )}
-          </button>
-        )}
       </div>
 
       {/* Infobox Controllo Numerazione DDT (tra Cestino e Editor/Foglio A4) */}
@@ -286,7 +272,7 @@ export const DDTStudioHeader: React.FC<DDTStudioHeaderProps> = ({
           disabled={isPrinting}
           onClick={onOpenPrintModal}
           className="h-7 px-2.5 rounded text-xs font-bold bg-indigo-600 hover:bg-indigo-500 text-white flex items-center space-x-1.5 shadow-sm transition-colors cursor-default"
-          title="Stampa diretta su un lato solo (richiede numero copie, default 1)"
+          title="Stampa diretta su un lato solo (Ctrl+S)"
         >
           <Printer className="w-3.5 h-3.5" />
           <span>{isPrinting ? "Stampa..." : "Stampa"}</span>
@@ -306,11 +292,29 @@ export const DDTStudioHeader: React.FC<DDTStudioHeaderProps> = ({
 
         <DDTStudioActionMenu
           currentYear={currentYear}
-          documentId={ddt.id}
+          trashCount={trashCount}
+          onOpenTrash={onOpenTrash}
           onGenerateTest48={onGenerateTest48}
           onDuplicateDdt={onDuplicateDdt}
-          onDeleteDdt={onDeleteDdt}
         />
+
+        {onToggleHeaderExpanded && (
+          <button
+            type="button"
+            onClick={onToggleHeaderExpanded}
+            className={cn(
+              "h-7 px-2.5 rounded text-xs font-semibold border flex items-center gap-1.5 transition-all cursor-pointer",
+              isHeaderExpanded
+                ? "bg-[var(--primary)] text-white border-[var(--primary)] shadow-sm"
+                : "text-[var(--foreground)] bg-[var(--background)] hover:bg-[var(--border)]/60 border-[var(--border)]"
+            )}
+            title={isHeaderExpanded ? "Chiudi tendina testata (Esc)" : "Apri tendina per modificare tutti i dati testata"}
+          >
+            <SlidersHorizontal className="w-3 h-3" />
+            <span>Modifica Testata</span>
+            {isHeaderExpanded ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+          </button>
+        )}
       </div>
     </div>
   );
