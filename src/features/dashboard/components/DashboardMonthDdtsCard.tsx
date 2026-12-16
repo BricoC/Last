@@ -1,5 +1,5 @@
-import React from "react";
-import { Clock, Copy, MapPin, Search, X } from "lucide-react";
+import React, { useRef, useState } from "react";
+import { Calendar, Clock, Copy, MapPin, Search, X } from "lucide-react";
 import { cn } from "@/shared/utils/cn";
 import { DashboardRecentDdt } from "../services/dashboardService";
 import {
@@ -12,6 +12,8 @@ export interface DashboardMonthDdtsCardProps {
   currentYearNum: number;
   selectedMonthForDdts: number;
   onSelectMonthForDdts: (month: number) => void;
+  searchAllYearDdts: boolean;
+  onToggleSearchAllYearDdts: () => void;
   monthDdtsCount: number;
   filteredMonthDdts: DashboardRecentDdt[];
   monthDdtSearch: string;
@@ -29,6 +31,8 @@ export const DashboardMonthDdtsCard: React.FC<DashboardMonthDdtsCardProps> = ({
   currentYearNum,
   selectedMonthForDdts,
   onSelectMonthForDdts,
+  searchAllYearDdts,
+  onToggleSearchAllYearDdts,
   monthDdtsCount,
   filteredMonthDdts,
   monthDdtSearch,
@@ -41,6 +45,22 @@ export const DashboardMonthDdtsCard: React.FC<DashboardMonthDdtsCardProps> = ({
   onSelectQuickDdtId,
   onOpenMonthListModal,
 }) => {
+  const yearBtnRef = useRef<HTMLButtonElement>(null);
+  const [yearTooltipPos, setYearTooltipPos] = useState<{ left: number; top: number } | null>(null);
+
+  const showYearTooltip = () => {
+    const rect = yearBtnRef.current?.getBoundingClientRect();
+    if (!rect) return;
+    setYearTooltipPos({
+      left: rect.left + rect.width / 2,
+      top: rect.top - 8,
+    });
+  };
+
+  const hideYearTooltip = () => {
+    setYearTooltipPos(null);
+  };
+
   return (
     <div className="col-span-5 flex flex-col rounded-xl border border-[var(--border)] bg-[var(--card)] p-3 overflow-hidden shadow-xs">
       {/* Header Quadrante 4 con selettore mese e ricerca */}
@@ -58,7 +78,8 @@ export const DashboardMonthDdtsCard: React.FC<DashboardMonthDdtsCardProps> = ({
           <select
             value={selectedMonthForDdts}
             onChange={(e) => onSelectMonthForDdts(Number(e.target.value))}
-            className="bg-[var(--background)] border border-[var(--border)] text-[var(--foreground)] text-[10px] font-bold rounded px-1.5 py-0.5 outline-none cursor-pointer shrink-0"
+            disabled={searchAllYearDdts}
+            className="bg-[var(--background)] border border-[var(--border)] text-[var(--foreground)] text-[10px] font-bold rounded px-1.5 py-0.5 outline-none cursor-pointer shrink-0 disabled:opacity-45 disabled:cursor-not-allowed"
           >
             {MONTH_NAMES.map((m, idx) => (
               <option key={m} value={idx + 1}>
@@ -66,6 +87,55 @@ export const DashboardMonthDdtsCard: React.FC<DashboardMonthDdtsCardProps> = ({
               </option>
             ))}
           </select>
+
+          {/* Pulsante toggle ricerca su tutto l'anno in corso accanto al menù a tendina dei mesi */}
+          <button
+            ref={yearBtnRef}
+            type="button"
+            onClick={onToggleSearchAllYearDdts}
+            onMouseEnter={showYearTooltip}
+            onMouseLeave={hideYearTooltip}
+            onFocus={showYearTooltip}
+            onBlur={hideYearTooltip}
+            aria-pressed={searchAllYearDdts}
+            className={cn(
+              "flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-bold border transition-all shrink-0 cursor-pointer shadow-xs",
+              searchAllYearDdts
+                ? "bg-lime-500 text-slate-950 border-lime-400 hover:bg-lime-400 shadow-[0_0_10px_rgba(132,204,22,0.35)]"
+                : "bg-zinc-700/70 text-zinc-200 border-zinc-600 hover:bg-zinc-600/80 hover:text-white"
+            )}
+          >
+            <Calendar className="w-3 h-3 shrink-0" />
+            <span>Anno {currentYearNum}</span>
+          </button>
+
+          {yearTooltipPos && (
+            <div
+              role="tooltip"
+              style={{
+                left: yearTooltipPos.left,
+                top: yearTooltipPos.top,
+                transform: "translate(-50%, -100%)",
+              }}
+              className="fixed w-60 rounded-lg border border-[var(--border)] bg-[var(--card)] p-2.5 shadow-2xl z-[9999] pointer-events-none"
+            >
+              <div className="flex items-center gap-1.5 mb-1">
+                <span
+                  className={cn(
+                    "w-2 h-2 rounded-full shrink-0",
+                    searchAllYearDdts ? "bg-lime-400" : "bg-zinc-400"
+                  )}
+                />
+                <span className="text-[11px] font-bold text-white">
+                  Ricerca su tutto il {currentYearNum}
+                </span>
+              </div>
+              <p className="text-[10px] leading-relaxed text-[var(--muted-foreground)]">
+                Se attivo (verde lime), la ricerca e l&apos;elenco mostrano tutti i DDT emessi nell&apos;anno {currentYearNum} invece del solo mese selezionato.
+              </p>
+              <div className="absolute top-full left-1/2 -translate-x-1/2 -mt-px w-2 h-2 rotate-45 border-r border-b border-[var(--border)] bg-[var(--card)]" />
+            </div>
+          )}
 
           {/* Textbox di ricerca rapida multi-parola per numero DDT, cliente e destinazione */}
           <div className="relative flex items-center min-w-[120px] max-w-[210px] flex-1">
@@ -215,11 +285,15 @@ export const DashboardMonthDdtsCard: React.FC<DashboardMonthDdtsCardProps> = ({
         ) : (
           <div className="h-full flex flex-col items-center justify-center text-xs text-[var(--muted-foreground)] p-4 text-center">
             <span>
-              Nessun DDT emesso nel mese di {MONTH_NAMES_FULL[selectedMonthForDdts - 1]}.
+              {searchAllYearDdts
+                ? `Nessun DDT emesso nell'anno ${currentYearNum}.`
+                : `Nessun DDT emesso nel mese di ${MONTH_NAMES_FULL[selectedMonthForDdts - 1]}.`}
             </span>
-            <span className="text-[10px] mt-1 opacity-75">
-              Seleziona un altro mese dal menù a tendina.
-            </span>
+            {!searchAllYearDdts && (
+              <span className="text-[10px] mt-1 opacity-75">
+                Seleziona un altro mese dal menù a tendina.
+              </span>
+            )}
           </div>
         )}
       </div>

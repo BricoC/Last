@@ -535,6 +535,11 @@ export function cleanOrderItemDescription(raw: string): string {
   // Rimuove tutto da "Centro di costo" / "C.d.C." / "CdC:" in poi
   text = text.replace(/\bcentro\s+di\s+costo\b[\s\S]*$/i, "");
   text = text.replace(/\bc\.?\s*d\.?\s*c\.?\s*[:\-]?[\s\S]*$/i, "");
+  // Rimuove annotazioni di consegna residua (es. "da consegnare rimanenti 4 pezzi")
+  text = text.replace(
+    /\bda\s+consegnare(?:\s+rimanenti)?\s+\d+\s*(?:pezzi|pz|nr|cf|cfz|mt|kg|lt)?\b/gi,
+    " "
+  );
   // Rimuove eventuali riferimenti a DDT (es. "ddt 3212 del 7/12" o "ddt.3239 10/12/26" o "DDT 3197") senza cancellare l'articolo dopo
   text = text.replace(
     /\bddt[.\s]*(?:n\.?|nr\.?|n°)?\s*\d+(?:\s*(?:del\s*)?\d{1,2}[./-]\d{1,2}(?:[./-]\d{2,4})?)?/gi,
@@ -632,6 +637,47 @@ function wordsAreSimilar(w1: string, w2: string): boolean {
   return 1 - dist / maxLen >= 0.71;
 }
 
+const STOPWORDS_IT = new Set([
+  "PER",
+  "CON",
+  "DA",
+  "DI",
+  "DEL",
+  "DELLA",
+  "DEI",
+  "DELLE",
+  "DEGLI",
+  "SU",
+  "SUL",
+  "SULLA",
+  "IN",
+  "NEL",
+  "NELLA",
+  "AL",
+  "ALLO",
+  "ALLA",
+  "IL",
+  "LO",
+  "LA",
+  "LE",
+  "GLI",
+]);
+
+function hasOnlyAlphanumericModelCodeDifference(
+  withNums: string,
+  withoutNumsWords: string[]
+): boolean {
+  const modelTokens = withNums.match(/\b[A-Z]{1,4}\d{2,5}\b/g) || [];
+  if (modelTokens.length !== 1) return false;
+  const withoutModel = withNums.replace(modelTokens[0], " ").replace(/\s+/g, " ").trim();
+  const descriptiveWords = extractNumbersAndWords(withoutModel).words.filter(
+    (w) => !STOPWORDS_IT.has(w)
+  );
+  const otherWords = withoutNumsWords.filter((w) => !STOPWORDS_IT.has(w));
+  if (descriptiveWords.length < 2 || otherWords.length < 2) return false;
+  return descriptiveWords.every((w1) => otherWords.some((w2) => wordsAreSimilar(w1, w2)));
+}
+
 export function doItemDescriptionsMatch(orderDesc: string, ddtDesc: string): boolean {
   const a = cleanOrderItemDescription(orderDesc);
   const b = cleanOrderItemDescription(ddtDesc);
@@ -654,6 +700,19 @@ export function doItemDescriptionsMatch(orderDesc: string, ddtDesc: string): boo
       }
     }
   } else if (parsedA.numbers.length !== parsedB.numbers.length) {
+    // Caso 1: descrizione breve/generica senza numeri che fa da prefisso esatto (es. "RASCHIETTI" vs "RASCHIETTI CV2 PIERI")
+    const noNumStr = parsedA.numbers.length === 0 ? a : b;
+    const withNumStr = parsedA.numbers.length === 0 ? b : a;
+    if (noNumStr.length >= 6 && withNumStr.startsWith(noNumStr)) {
+      return true;
+    }
+
+    // Caso 2: un lato cita il nome generico dell'utensile e l'altro il codice modello (es. "KIT AGHI PER SCROSTATORE" vs "KIT AGHI PER RC5625")
+    const noNumWords = parsedA.numbers.length === 0 ? parsedA.words : parsedB.words;
+    if (hasOnlyAlphanumericModelCodeDifference(withNumStr, noNumWords)) {
+      return true;
+    }
+
     // Se uno ha numeri/codici modello e l'altro non ha alcun numero, evita match rischiosi se le parole non sono identiche
     if (parsedA.words.join(" ") !== parsedB.words.join(" ")) {
       return false;

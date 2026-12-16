@@ -112,6 +112,13 @@ const INTERNAL_SYSTEM_TABLES = new Set([
   "pending_cloud_operations",
   "offline_outbox",
   "app_preferences",
+  "ai_chat_sessions",
+  "ai_chat_messages",
+  "ai_request_logs",
+  "ai_usage_daily",
+  "schema_migrations",
+  "_sqlx_migrations",
+  "sqlite_sequence",
 ]);
 
 /**

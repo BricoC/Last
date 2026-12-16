@@ -74,6 +74,7 @@ export const DashboardPage: React.FC = () => {
 
   // DDT del Mese Corrente & Modale DDT Quick View (come in DDT List)
   const [selectedMonthForDdts, setSelectedMonthForDdts] = useState<number>(currentMonthNum);
+  const [searchAllYearDdts, setSearchAllYearDdts] = useState(false);
   const [monthDdts, setMonthDdts] = useState<DashboardRecentDdt[]>([]);
   const [monthDdtSearch, setMonthDdtSearch] = useState("");
   const [selectedQuickDdtId, setSelectedQuickDdtId] = useState<string | null>(null);
@@ -243,6 +244,11 @@ export const DashboardPage: React.FC = () => {
     selectedMonthForDdtsRef.current = selectedMonthForDdts;
   }, [selectedMonthForDdts]);
 
+  const searchAllYearDdtsRef = useRef<boolean>(false);
+  useEffect(() => {
+    searchAllYearDdtsRef.current = searchAllYearDdts;
+  }, [searchAllYearDdts]);
+
   const loadPerformanceReport = useCallback(async (yr: number, silent = false) => {
     if (!silent) {
       setLoadingPerformance(true);
@@ -276,20 +282,25 @@ export const DashboardPage: React.FC = () => {
       const res = await dashboardService.getDashboardData();
       setData(res);
 
-      const activeMonth = silent ? selectedMonthForDdtsRef.current : currentMonthNum;
-      const ddtForMonth = await dashboardService.getDdtsForMonth(currentYearNum, activeMonth);
-      if (ddtForMonth.length > 0 || silent) {
-        setMonthDdts(ddtForMonth);
-        if (!silent) setSelectedMonthForDdts(activeMonth);
+      if (silent && searchAllYearDdtsRef.current) {
+        const ddtForYear = await dashboardService.getDdtsForYear(currentYearNum);
+        setMonthDdts(ddtForYear);
       } else {
-        const prevM = currentMonthNum > 1 ? currentMonthNum - 1 : 12;
-        const prevYr = currentMonthNum > 1 ? currentYearNum : currentYearNum - 1;
-        const ddtForPrevMonth = await dashboardService.getDdtsForMonth(prevYr, prevM);
-        if (ddtForPrevMonth.length > 0) {
-          setMonthDdts(ddtForPrevMonth);
-          setSelectedMonthForDdts(prevM);
+        const activeMonth = silent ? selectedMonthForDdtsRef.current : currentMonthNum;
+        const ddtForMonth = await dashboardService.getDdtsForMonth(currentYearNum, activeMonth);
+        if (ddtForMonth.length > 0 || silent) {
+          setMonthDdts(ddtForMonth);
+          if (!silent) setSelectedMonthForDdts(activeMonth);
         } else {
-          setMonthDdts(res.recentDdts);
+          const prevM = currentMonthNum > 1 ? currentMonthNum - 1 : 12;
+          const prevYr = currentMonthNum > 1 ? currentYearNum : currentYearNum - 1;
+          const ddtForPrevMonth = await dashboardService.getDdtsForMonth(prevYr, prevM);
+          if (ddtForPrevMonth.length > 0) {
+            setMonthDdts(ddtForPrevMonth);
+            setSelectedMonthForDdts(prevM);
+          } else {
+            setMonthDdts(res.recentDdts);
+          }
         }
       }
     } catch (err) {
@@ -317,12 +328,27 @@ export const DashboardPage: React.FC = () => {
 
   // Carica i DDT quando l'utente cambia il mese selezionato nel Quadrante 4
   const handleSelectMonthForDdts = async (m: number) => {
+    setSearchAllYearDdts(false);
     setSelectedMonthForDdts(m);
     try {
       const list = await dashboardService.getDdtsForMonth(currentYearNum, m);
       setMonthDdts(list);
     } catch (err) {
       console.error("Errore recupero DDT per mese:", err);
+    }
+  };
+
+  // Attiva/disattiva la ricerca su tutto l'anno in corso nel Quadrante 4
+  const handleToggleSearchAllYearDdts = async () => {
+    const next = !searchAllYearDdts;
+    setSearchAllYearDdts(next);
+    try {
+      const list = next
+        ? await dashboardService.getDdtsForYear(currentYearNum)
+        : await dashboardService.getDdtsForMonth(currentYearNum, selectedMonthForDdts);
+      setMonthDdts(list);
+    } catch (err) {
+      console.error("Errore recupero DDT per anno/mese:", err);
     }
   };
 
@@ -582,6 +608,8 @@ export const DashboardPage: React.FC = () => {
           currentYearNum={currentYearNum}
           selectedMonthForDdts={selectedMonthForDdts}
           onSelectMonthForDdts={(m) => void handleSelectMonthForDdts(m)}
+          searchAllYearDdts={searchAllYearDdts}
+          onToggleSearchAllYearDdts={() => void handleToggleSearchAllYearDdts()}
           monthDdtsCount={monthDdts.length}
           filteredMonthDdts={filteredMonthDdts}
           monthDdtSearch={monthDdtSearch}

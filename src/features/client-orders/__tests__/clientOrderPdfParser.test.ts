@@ -309,6 +309,17 @@ describe("clientOrderPdfParser", () => {
       )
     ).toBe(false);
 
+    // Casi reali DDT 1362 ("KIT AGHI PER SCROSTATORE" vs "KIT AGHI PER RC5625") e DDT 2775 ("RASCHIETTI CV2 PIERI..." vs "RASCHIETTI")
+    expect(
+      doItemDescriptionsMatch("KIT AGHI PER SCROSTATORE", "KIT AGHI PER RC5625")
+    ).toBe(true);
+    expect(
+      doItemDescriptionsMatch(
+        "RASCHIETTI CV2 PIERI\nda consegnare rimanenti 4 pezzi\n\nCentro di costo LUC40200\nGENERALI PRODUZIONE CV2",
+        "RASCHIETTI "
+      )
+    ).toBe(true);
+
     // Ordine cumulativo a consuntivo da DDT (es. WEPA "bidoni e fascette ddt.3239 10/12/26" € 110 == DDT 3239 € 110)
     expect(
       isCumulativeDdtTotalMatch(

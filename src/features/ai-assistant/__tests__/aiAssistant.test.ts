@@ -214,4 +214,28 @@ describe("geminiAssistantService", () => {
       "Archivio DDT",
     ]);
   });
+
+  it("uses lightweight prompt without DB schema or tools for simple greetings like ciao", async () => {
+    mockGetPreference.mockImplementation(async (key: string) => {
+      if (key === "ai_gemini_api_key") return "AIzaTestKey";
+      if (key === "ai_gemini_model") return "gemini-3.5-flash-lite";
+      return "";
+    });
+
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce({
+      ok: true,
+      json: async () => ({
+        usageMetadata: { promptTokenCount: 70, candidatesTokenCount: 20, totalTokenCount: 90 },
+        candidates: [{ content: { parts: [{ text: "Ciao! Come posso aiutarti?" }] } }],
+      }),
+    } as Response);
+
+    const reply = await askGeminiAssistant([{ role: "user", text: "ciao" }]);
+    expect(reply.text).toBe("Ciao! Come posso aiutarti?");
+    expect(mockSelect).not.toHaveBeenCalled();
+
+    const bodySent = JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body || "{}"));
+    expect(bodySent.tools).toBeUndefined();
+    expect(bodySent.systemInstruction?.parts?.[0]?.text).not.toContain("SCHEMA ATTUALE");
+  });
 });

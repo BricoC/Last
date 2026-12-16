@@ -74,6 +74,21 @@ const GEMINI_TOOLS = [
   },
 ];
 
+const LIGHTWEIGHT_SYSTEM_INSTRUCTION =
+  `Sei l'Assistente AI in sola lettura del gestionale desktop BricoClass ("Last"). Rispondi in italiano in modo cordiale, conciso e pratico. Puoi aiutare con DDT, numeri O.R., ordini ai fornitori, clienti, listini, preventivi, offerte e fatture.`;
+
+const LIGHTWEIGHT_GREETING_PATTERN =
+  /^(ciao|salve|buongiorno|buonasera|buonanotte|hey|hello|hi|grazie|grazie mille|ok|va bene|perfetto|ottimo|ricevuto|come stai|chi sei|cosa sai fare|cosa puoi fare|che sai fare|aiuto|help)(\s+(a tutti|assistente|last|bricoclass|ragazzi|mille))?$/i;
+
+export function isLightweightConversationalMessage(text: string): boolean {
+  const normalized = text
+    .trim()
+    .replace(/[!?.:,;]+$/g, "")
+    .replace(/\s+/g, " ");
+  if (!normalized || /\d/.test(normalized)) return false;
+  return LIGHTWEIGHT_GREETING_PATTERN.test(normalized);
+}
+
 function buildSystemInstruction(schemaSummary: string): string {
   const today = new Date().toLocaleDateString("it-IT");
   return `Sei l'Assistente AI in sola lettura del gestionale desktop BricoClass ("Last").
@@ -268,8 +283,11 @@ export async function askGeminiAssistant(history: AssistantChatMessage[]): Promi
   }
 
   const start = Date.now();
-  const schemaSummary = await getDatabaseSchemaSummary();
-  const systemInstruction = buildSystemInstruction(schemaSummary);
+  const lastUserMessage = [...history].reverse().find((m) => m.role === "user")?.text || "";
+  const isLightweight = isLightweightConversationalMessage(lastUserMessage);
+  const systemInstruction = isLightweight
+    ? LIGHTWEIGHT_SYSTEM_INSTRUCTION
+    : buildSystemInstruction(await getDatabaseSchemaSummary());
   const queriesExecuted: ExecutedQueryLog[] = [];
   const totalUsage: TokenUsageBreakdown = { promptTokens: 0, outputTokens: 0, totalTokens: 0 };
 
@@ -292,14 +310,17 @@ export async function askGeminiAssistant(history: AssistantChatMessage[]): Promi
   const MAX_TURNS = 8;
   try {
     for (let turn = 0; turn < MAX_TURNS; turn++) {
-      const response = await callGeminiApi(apiKey, model, {
+      const requestBody: Record<string, unknown> = {
         systemInstruction: { parts: [{ text: systemInstruction }] },
         contents,
-        tools: GEMINI_TOOLS,
         generationConfig: {
           temperature: 0.2,
         },
-      });
+      };
+      if (!isLightweight) {
+        requestBody.tools = GEMINI_TOOLS;
+      }
+      const response = await callGeminiApi(apiKey, model, requestBody);
       accumulateUsage(response);
 
       const candidate = response?.candidates?.[0];

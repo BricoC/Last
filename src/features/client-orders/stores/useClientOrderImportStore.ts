@@ -17,6 +17,17 @@ export interface BackgroundOrderImportJob {
   outlookEntryId?: string;
 }
 
+export interface ImportJobResult {
+  id: string;
+  filename: string;
+  status: "imported" | "duplicate" | "error";
+  orderNumber?: string;
+  clientName?: string;
+  orderDate?: string;
+  itemsCount?: number;
+  error?: string;
+}
+
 interface ClientOrderImportState {
   isRunning: boolean;
   total: number;
@@ -27,10 +38,14 @@ interface ClientOrderImportState {
   currentFilename: string;
   summaryText: string | null;
   lastError: string | null;
+  results: ImportJobResult[];
+  showCompletionModal: boolean;
   enqueueImports: (
     jobs: BackgroundOrderImportJob[],
     options?: { applyCategory?: boolean; categoryName?: string }
   ) => void;
+  openCompletionModal: () => void;
+  closeCompletionModal: () => void;
   clearBanner: () => void;
 }
 
@@ -46,11 +61,18 @@ export const useClientOrderImportStore = create<ClientOrderImportState>((set) =>
   currentFilename: "",
   summaryText: null,
   lastError: null,
+  results: [],
+  showCompletionModal: false,
+
+  openCompletionModal: () => set({ showCompletionModal: true }),
+  closeCompletionModal: () => set({ showCompletionModal: false }),
 
   clearBanner: () =>
     set({
       summaryText: null,
       lastError: null,
+      results: [],
+      showCompletionModal: false,
       total: 0,
       processed: 0,
       imported: 0,
@@ -76,6 +98,8 @@ export const useClientOrderImportStore = create<ClientOrderImportState>((set) =>
       currentFilename: jobs[0].filename,
       summaryText: null,
       lastError: null,
+      results: [],
+      showCompletionModal: false,
     });
 
     void (async () => {
@@ -83,6 +107,7 @@ export const useClientOrderImportStore = create<ClientOrderImportState>((set) =>
       let duplicates = 0;
       let errors = 0;
       let lastError: string | null = null;
+      const results: ImportJobResult[] = [];
       const entryIdsToCategorize: string[] = [];
 
       for (let i = 0; i < jobs.length; i++) {
@@ -111,6 +136,15 @@ export const useClientOrderImportStore = create<ClientOrderImportState>((set) =>
           if (dup) {
             duplicates++;
             if (job.outlookEntryId) entryIdsToCategorize.push(job.outlookEntryId);
+            results.push({
+              id: job.id,
+              filename: job.filename,
+              status: "duplicate",
+              orderNumber: extracted.orderNumber || undefined,
+              clientName: extracted.clientName || undefined,
+              orderDate: extracted.orderDate || undefined,
+              itemsCount: extracted.items?.length ?? 0,
+            });
           } else {
             await saveClientOrderFromExtraction({
               extracted,
@@ -120,6 +154,15 @@ export const useClientOrderImportStore = create<ClientOrderImportState>((set) =>
             await saveClientOrderPdfCopy(job.sourceHash, job.filename, job.base64);
             imported++;
             if (job.outlookEntryId) entryIdsToCategorize.push(job.outlookEntryId);
+            results.push({
+              id: job.id,
+              filename: job.filename,
+              status: "imported",
+              orderNumber: extracted.orderNumber || undefined,
+              clientName: extracted.clientName || undefined,
+              orderDate: extracted.orderDate || undefined,
+              itemsCount: extracted.items?.length ?? 0,
+            });
 
             if (typeof window !== "undefined") {
               window.dispatchEvent(new CustomEvent("last:client-orders-updated"));
@@ -128,6 +171,12 @@ export const useClientOrderImportStore = create<ClientOrderImportState>((set) =>
         } catch (err) {
           errors++;
           lastError = err instanceof Error ? err.message : String(err);
+          results.push({
+            id: job.id,
+            filename: job.filename,
+            status: "error",
+            error: lastError,
+          });
         }
 
         set({
@@ -136,6 +185,7 @@ export const useClientOrderImportStore = create<ClientOrderImportState>((set) =>
           duplicates,
           errors,
           lastError,
+          results: [...results],
         });
       }
 
@@ -164,6 +214,8 @@ export const useClientOrderImportStore = create<ClientOrderImportState>((set) =>
         currentFilename: "",
         summaryText: parts.join(" • "),
         lastError,
+        results: [...results],
+        showCompletionModal: results.length > 0,
       });
 
       if (typeof window !== "undefined") {

@@ -149,4 +149,21 @@ describe("DashboardService (Level-2 integration with SQLite)", () => {
     expect(ddts.find((d) => d.id === "d-elisa")?.destination).toBe("CARRAIA - LU");
     expect(ddts.find((d) => d.id === "d-tol")?.destination).toBe("VIA DI TIGLIO · CARRAIA");
   });
+
+  it("returns all emitted DDTs across all months of the requested year in getDdtsForYear", async () => {
+    memSqlite.exec(`
+      INSERT INTO ddt_documents VALUES ('y-jan', 10, 2026, '', '2026-01-15', 'CLIENTE GEN', NULL, NULL, NULL, 'emesso', 'Vendita', 10000000, 0, 10000000, NULL);
+      INSERT INTO ddt_documents VALUES ('y-nov', 200, 2026, '', '2026-11-20', 'CLIENTE NOV', NULL, NULL, NULL, 'emesso', 'Vendita', 20000000, 0, 20000000, NULL);
+      INSERT INTO ddt_documents VALUES ('y-draft', NULL, 2026, '', '2026-05-10', 'BOZZA', NULL, NULL, NULL, 'bozza', 'Vendita', 0, 0, 0, NULL);
+      INSERT INTO ddt_documents VALUES ('y-del', 201, 2026, '', '2026-06-10', 'ELIMINATO', NULL, NULL, NULL, 'emesso', 'Vendita', 0, 0, 0, '2026-06-11T00:00:00Z');
+      INSERT INTO ddt_documents VALUES ('y-prev', 99, 2025, '', '2025-12-10', 'ANNO PREC', NULL, NULL, NULL, 'emesso', 'Vendita', 0, 0, 0, NULL);
+    `);
+
+    const { dashboardService } = await import("../dashboardService");
+    const yearDdts = await dashboardService.getDdtsForYear(2026);
+    const janOnly = await dashboardService.getDdtsForMonth(2026, 1);
+
+    expect(yearDdts.map((d) => d.id)).toEqual(["y-nov", "y-jan"]);
+    expect(janOnly.map((d) => d.id)).toEqual(["y-jan"]);
+  });
 });

@@ -931,7 +931,33 @@ export class DashboardService {
    * Recupera i DDT per un mese e anno specifici
    */
   public async getDdtsForMonth(year: number, month: number): Promise<DashboardRecentDdt[]> {
+    return this.getDdtsForPeriod(year, month);
+  }
+
+  /**
+   * Recupera tutti i DDT emessi nell'intero anno specificato
+   */
+  public async getDdtsForYear(year: number): Promise<DashboardRecentDdt[]> {
+    return this.getDdtsForPeriod(year, null);
+  }
+
+  /**
+   * Recupera i DDT per anno e opzionalmente per mese specifico
+   */
+  private async getDdtsForPeriod(
+    year: number,
+    month: number | null
+  ): Promise<DashboardRecentDdt[]> {
     const db = await getDatabase();
+    const hasMonthFilter = month !== null;
+    const params = hasMonthFilter ? [year, month] : [year];
+    const docMonthClause = hasMonthFilter
+      ? "AND CAST(strftime('%m', doc_date) AS INTEGER) = $2"
+      : "";
+    const joinMonthClause = hasMonthFilter
+      ? "AND CAST(strftime('%m', d.doc_date) AS INTEGER) = $2"
+      : "";
+
     const rows = await db.select<{
       id: string;
       doc_number: number | null;
@@ -948,9 +974,9 @@ export class DashboardService {
        FROM ddt_documents
        WHERE deleted_at IS NULL AND doc_number IS NOT NULL AND COALESCE(status, '') NOT IN ('bozza', 'annullato')
          AND year = $1
-         AND CAST(strftime('%m', doc_date) AS INTEGER) = $2
+         ${docMonthClause}
        ORDER BY doc_date DESC, doc_number DESC`,
-      [year, month]
+      params
     );
 
     if (rows.length === 0) return [];
@@ -975,9 +1001,9 @@ export class DashboardService {
          AND COALESCE(d.status, '') NOT IN ('bozza', 'annullato')
          AND d.doc_number IS NOT NULL
          AND d.year = $1
-         AND CAST(strftime('%m', d.doc_date) AS INTEGER) = $2
+         ${joinMonthClause}
        GROUP BY i.ddt_id`,
-      [year, month]
+      params
     );
     marginSummary.forEach((m) => {
       const itemCount = Number(m.item_count) || 0;
