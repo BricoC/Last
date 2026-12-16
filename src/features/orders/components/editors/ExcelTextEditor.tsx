@@ -34,6 +34,24 @@ export const ExcelTextEditor = forwardRef((props: ICellEditorParams, ref) => {
   const isTabEntry = props.eventKey === "Tab";
   const isDeepEdit = !isTypedChar && !isDelete && !isTabEntry && (!props.eventKey || props.eventKey === "F2" || props.eventKey === "Enter");
   const isQuickEdit = useRef(!isDeepEdit);
+  const initializedSelectionRef = useRef(false);
+  const pendingInitialCharRef = useRef<{ char: string; active: boolean }>({
+    char: isTypedChar && props.eventKey ? props.eventKey : "",
+    active: isTypedChar,
+  });
+
+  const applyInitialFocusAndSelection = () => {
+    if (!inputRef.current) return;
+    inputRef.current.focus();
+    if (initializedSelectionRef.current) return;
+    initializedSelectionRef.current = true;
+    if (isTypedChar || props.eventKey === "F2") {
+      const len = inputRef.current.value.length;
+      inputRef.current.setSelectionRange(len, len);
+    } else if (props.eventKey === "Enter" || !props.eventKey) {
+      inputRef.current.select();
+    }
+  };
 
   // Ripristina la posizione esatta del cursore dopo la trasformazione uppercase e il re-render di React
   useLayoutEffect(() => {
@@ -64,15 +82,7 @@ export const ExcelTextEditor = forwardRef((props: ICellEditorParams, ref) => {
         : valueRef.current,
     isPopup: () => false,
     afterGuiAttached: () => {
-      if (inputRef.current) {
-        inputRef.current.focus();
-        if (isTypedChar || props.eventKey === "F2") {
-          const len = inputRef.current.value.length;
-          inputRef.current.setSelectionRange(len, len);
-        } else if (props.eventKey === "Enter" || !props.eventKey) {
-          inputRef.current.select();
-        }
-      }
+      applyInitialFocusAndSelection();
     },
     focusIn: () => {
       if (inputRef.current) {
@@ -83,21 +93,33 @@ export const ExcelTextEditor = forwardRef((props: ICellEditorParams, ref) => {
 
   useEffect(() => {
     window.__isOrderCellEditing = true;
-    const focusInput = () => {
-      if (!inputRef.current) return;
-      inputRef.current.focus();
-      if (isTypedChar || props.eventKey === "F2") {
-        const len = inputRef.current.value.length;
-        inputRef.current.setSelectionRange(len, len);
-      } else if (props.eventKey === "Enter" || !props.eventKey) {
-        inputRef.current.select();
+    applyInitialFocusAndSelection();
+
+    // Clears the same-turn duplicate-char guard right after the opening keydown event finishes
+    const clearGuardTimer = window.setTimeout(() => {
+      pendingInitialCharRef.current.active = false;
+    }, 0);
+
+    const rafId = requestAnimationFrame(() => {
+      if (inputRef.current && document.activeElement !== inputRef.current) {
+        inputRef.current.focus();
+      }
+    });
+
+    const el = inputRef.current;
+    const gridRoot = el?.closest(".ag-root-wrapper") ?? null;
+
+    const handleBeforeInput = (e: InputEvent) => {
+      if (
+        pendingInitialCharRef.current.active &&
+        e.data &&
+        e.data.toLowerCase() === pendingInitialCharRef.current.char.toLowerCase()
+      ) {
+        e.preventDefault();
+        pendingInitialCharRef.current.active = false;
       }
     };
 
-    focusInput();
-    const rafId = requestAnimationFrame(focusInput);
-
-    const el = inputRef.current;
     const handleNativeKeyDown = (e: KeyboardEvent) => {
       const currentProps = propsRef.current;
 
@@ -199,7 +221,7 @@ export const ExcelTextEditor = forwardRef((props: ICellEditorParams, ref) => {
           api.setFocusedCell(targetRow, targetColId);
 
           requestAnimationFrame(() => {
-            const focusedCell = document.querySelector<HTMLElement>(".ag-cell-focus");
+            const focusedCell = (gridRoot ?? document).querySelector<HTMLElement>(".ag-cell-focus");
             if (focusedCell && document.activeElement !== focusedCell) {
               focusedCell.focus({ preventScroll: true });
             }
@@ -208,9 +230,12 @@ export const ExcelTextEditor = forwardRef((props: ICellEditorParams, ref) => {
       }
     };
 
+    el?.addEventListener("beforeinput", handleBeforeInput);
     el?.addEventListener("keydown", handleNativeKeyDown);
     return () => {
+      window.clearTimeout(clearGuardTimer);
       cancelAnimationFrame(rafId);
+      el?.removeEventListener("beforeinput", handleBeforeInput);
       el?.removeEventListener("keydown", handleNativeKeyDown);
       window.__isOrderCellEditing = false;
     };

@@ -220,8 +220,9 @@ export async function generatePdfBase64FromElements(
  */
 export async function exportDdtPdfToDesktop(
   ddt: Partial<DdtDocument>,
-  container?: HTMLElement | null
-): Promise<{ filename: string; path: string }> {
+  container?: HTMLElement | null,
+  options?: { copyToClipboard?: boolean }
+): Promise<{ filename: string; path: string; copiedToClipboard: boolean }> {
   await ensureDocumentFontsReady();
 
   const pages = getCapturePageElements(container);
@@ -250,6 +251,39 @@ export async function exportDdtPdfToDesktop(
       savedPath = "Desktop (Download)";
     }
   }
+
+  let copiedToClipboard = false;
+  if (options?.copyToClipboard && savedPath && savedPath !== "Desktop (Download)") {
+    try {
+      await invoke("copy_files_to_clipboard", { paths: [savedPath] });
+      copiedToClipboard = true;
+    } catch (clipErr) {
+      console.warn("Impossibile copiare il PDF negli appunti:", clipErr);
+    }
+  }
+
+  return { filename, path: savedPath, copiedToClipboard };
+}
+
+export async function copyDdtPdfOnly(
+  ddt: Partial<DdtDocument>,
+  container?: HTMLElement | null
+): Promise<{ filename: string; path: string }> {
+  await ensureDocumentFontsReady();
+
+  const pages = getCapturePageElements(container);
+  if (pages.length === 0) {
+    throw new Error("Nessuna pagina A4 trovata nel documento.");
+  }
+
+  const bytes = await generatePdfBytesFromElements(pages);
+  const filename = formatDdtPdfFilename(ddt);
+
+  const savedPath = await invoke<string>("save_temp_file", {
+    filename,
+    bytes: Array.from(bytes),
+  });
+  await invoke("copy_files_to_clipboard", { paths: [savedPath] });
 
   return { filename, path: savedPath };
 }

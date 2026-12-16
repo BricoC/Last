@@ -155,6 +155,7 @@ interface WindowState {
     closable?: boolean;
     defaultWidth?: number;
     defaultHeight?: number;
+    isMaximized?: boolean;
   }) => void;
   closeWindow: (id: string) => void;
   focusWindow: (id: string) => void;
@@ -212,6 +213,10 @@ export const useWindowStore = create<WindowState>((set, get) => ({
   openWindow: (item) => {
     const { windows, nextZIndex } = get();
     const existing = windows.find((w) => w.id === item.id);
+    const defaultW = item.defaultWidth ?? 960;
+    const defaultH = item.defaultHeight ?? 620;
+    const centeredX = Math.max(24, Math.round((window.innerWidth - defaultW) / 2));
+    const centeredY = Math.max(20, Math.round((window.innerHeight - 44 - defaultH) / 2));
 
     if (existing) {
       set({
@@ -219,7 +224,20 @@ export const useWindowStore = create<WindowState>((set, get) => ({
         nextZIndex: nextZIndex + 1,
         windows: windows.map((w) =>
           w.id === existing.id
-            ? { ...w, isMinimized: false, zIndex: nextZIndex + 1 }
+            ? {
+                ...w,
+                isMinimized: false,
+                zIndex: nextZIndex + 1,
+                ...(item.isMaximized === false
+                  ? {
+                      isMaximized: false,
+                      x: centeredX,
+                      y: centeredY,
+                      width: defaultW,
+                      height: defaultH,
+                    }
+                  : {}),
+              }
             : w
         ),
       });
@@ -227,8 +245,7 @@ export const useWindowStore = create<WindowState>((set, get) => ({
     }
 
     const offset = (windows.length % 6) * 30 + 30;
-    const defaultW = item.defaultWidth ?? 960;
-    const defaultH = item.defaultHeight ?? 620;
+    const shouldMaximize = item.isMaximized !== false;
 
     const newWindow: WindowItem = {
       id: item.id,
@@ -236,13 +253,13 @@ export const useWindowStore = create<WindowState>((set, get) => ({
       baseTitle: item.title,
       componentId: item.componentId,
       iconName: item.iconName,
-      x: offset,
-      y: offset,
+      x: shouldMaximize ? offset : centeredX,
+      y: shouldMaximize ? offset : centeredY,
       width: defaultW,
       height: defaultH,
       zIndex: nextZIndex + 1,
       isMinimized: false,
-      isMaximized: true,
+      isMaximized: shouldMaximize,
       closable: true,
     };
 

@@ -4,7 +4,13 @@ import { LoaderCircle } from "lucide-react";
 import { DdtArchiveEntry, DdtDocument, DdtItem } from "./models/ddt";
 import { makeEmptyDdt, makeEmptyItems, buildPaddedDdtItems } from "./ddtStudioDefaults";
 import { ddtRepository } from "./services/ddtRepository";
-import { subscribeToOpenDdt } from "./services/ddtNavigation";
+import {
+  subscribeToCreateDdtFromOrder,
+  subscribeToOpenDdt,
+  type DdtFromOrderDraft,
+} from "./services/ddtNavigation";
+import { money } from "@/shared/domain/monetaryValue";
+import { calculateRowAmounts } from "./utils/ddtCalculations";
 import { ensureDdtBaseSnapshotFromLocal } from "./services/ddtSnapshotService";
 import { registerWindowCloseGuard, registerDirtyCheck, useWindowStore } from "@/shared/stores/useWindowStore";
 import { UnsavedChangesModal } from "@/shared/components/ui/UnsavedChangesModal";
@@ -18,6 +24,7 @@ import { DDTLogisticaCard } from "./components/DDTLogisticaCard";
 import { DDTA4Document } from "./document/DDTA4Document";
 import { DDTArticoliSearchModal } from "./components/DDTArticoliSearchModal";
 import { DdtConflictDetail } from "./components/DdtConflictModal";
+import { DdtPdfActionModal, type DdtPdfExportMode } from "./components/DdtPdfActionModal";
 import { PurchaseHistoryCandidateRow } from "./components/DdtPurchaseHistoryModal";
 import { DdtMergeConflictState } from "./components/DdtMergeConflictModal";
 import {
@@ -56,6 +63,7 @@ export const DDTStudioPage: React.FC<{ windowId: string }> = ({ windowId }) => {
   const [loadingDdtId, setLoadingDdtId] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
   const [isPrintCopiesModalOpen, setIsPrintCopiesModalOpen] = useState(false);
+  const [isPdfActionModalOpen, setIsPdfActionModalOpen] = useState(false);
   const [isExportingPdf, setIsExportingPdf] = useState(false);
   const [isPrinting, setIsPrinting] = useState(false);
   const [operatorPrompt, setOperatorPrompt] = useState<DdtOperatorPromptState | null>(null);
@@ -311,6 +319,79 @@ export const DDTStudioPage: React.FC<{ windowId: string }> = ({ windowId }) => {
   }, [signature, promptUnsavedChanges, showToast]);
 
   useEffect(() => subscribeToOpenDdt((id) => { void handleSelectDdt(id); }), [handleSelectDdt]);
+
+  const applyCreateFromOrderDraft = useCallback(async (draft: DdtFromOrderDraft) => {
+    const canProceed = await promptUnsavedChanges();
+    if (!canProceed) return;
+
+    ddtLoadRequest.current += 1;
+    setLoadingDdtId(null);
+
+    const baseDdt = makeEmptyDdt();
+    const ddtId = baseDdt.id || crypto.randomUUID();
+    const nextNum = await ddtRepository
+      .getNextDocNumberWithCloud(baseDdt.year || new Date().getFullYear())
+      .catch(() => null);
+
+    const now = new Date().toISOString();
+    const mappedItems = draft.items.map((it, idx) => {
+      const unitPrice = money(it.unitPrice || 0);
+      const qtyStr = String(it.quantity || "1");
+      const discStr = String(it.discountPct ?? "0");
+      const amounts = calculateRowAmounts(qtyStr, unitPrice, discStr, 22);
+      return {
+        id: crypto.randomUUID(),
+        created_at: now,
+        updated_at: now,
+        updated_by: "system",
+        deleted_at: null,
+        sync_status: "pending" as const,
+        ddt_id: ddtId,
+        row_index: idx + 1,
+        code: it.code || "",
+        description: it.description,
+        row_kind: "item" as const,
+        unit: it.unit || "PZ",
+        quantity: qtyStr,
+        unit_price: unitPrice,
+        discount_pct: discStr,
+        net_amount: amounts.netAmount,
+        vat_rate: 22,
+        vat_amount: amounts.vatAmount,
+      };
+    });
+
+    const paddedItems = buildPaddedDdtItems(ddtId, mappedItems);
+    const nextDdt = {
+      ...baseDdt,
+      id: ddtId,
+      doc_number: nextNum,
+      client_id: draft.clientId,
+      client_name: draft.clientName,
+      client_address: draft.clientAddress || "",
+      client_city: draft.clientCity || "",
+      client_vat: draft.clientVat || "",
+      client_fiscal_code: draft.clientFiscalCode || "",
+      client_sdi: draft.clientSdi || "",
+      payment_method: draft.paymentMethod || baseDdt.payment_method || "RIMESSA DIRETTA",
+      destination_name: draft.destinationName,
+      destination_address: draft.destinationAddress,
+      destination_city: draft.destinationCity,
+      order_reference: draft.orderReference,
+    };
+
+    setDdt(nextDdt);
+    setItems(paddedItems);
+    setGlobalDiscount("");
+    setGlobalMarkup("");
+    savedSignature.current = "";
+    showToast(`Bozza DDT creata da ordine ${draft.orderReference}`);
+  }, [promptUnsavedChanges, showToast]);
+
+  useEffect(
+    () => subscribeToCreateDdtFromOrder((draft) => { void applyCreateFromOrderDraft(draft); }),
+    [applyCreateFromOrderDraft]
+  );
 
   // Calcola e assegna il prossimo numero DDT disponibile se documento vuoto
   useEffect(() => {
@@ -696,7 +777,7 @@ export const DDTStudioPage: React.FC<{ windowId: string }> = ({ windowId }) => {
         onEmitDdt={handleEmitDdt}
         onTheOne={handleTheOne}
         onOpenPrintModal={() => setIsPrintCopiesModalOpen(true)}
-        onExportPdf={handleExportPdf}
+        onExportPdf={() => setIsPdfActionModalOpen(true)}
         onGenerateTest48={handleGenerateTest48}
         onDuplicateDdt={handleDuplicateDdt}
         isHeaderExpanded={isHeaderExpanded}
@@ -852,6 +933,15 @@ export const DDTStudioPage: React.FC<{ windowId: string }> = ({ windowId }) => {
       </div>
 
       {/* Modali DDT Studio */}
+      <DdtPdfActionModal
+        isOpen={isPdfActionModalOpen}
+        onClose={() => setIsPdfActionModalOpen(false)}
+        onSelectMode={(mode: DdtPdfExportMode) => {
+          setIsPdfActionModalOpen(false);
+          void handleExportPdf(mode);
+        }}
+      />
+
       <DdtStudioModals
         ddt={ddt}
         items={items}

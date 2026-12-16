@@ -29,6 +29,8 @@ export const WindowTabBar: React.FC = () => {
         return <Hash className="w-3.5 h-3.5" />;
       case "orders":
         return <ShoppingCart className="w-3.5 h-3.5" />;
+      case "client-orders":
+        return <ClipboardList className="w-3.5 h-3.5" />;
       case "quotes":
         return <Calculator className="w-3.5 h-3.5" />;
       case "offers":

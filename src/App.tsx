@@ -30,9 +30,12 @@ const ClientListPage = lazy(() => import("@/features/clients/ClientListPage").th
 const QuoteStudioPage = lazy(() => import("@/features/quotes/QuoteStudioPage").then((module) => ({ default: module.QuoteStudioPage })));
 const ElectronicInvoicesPage = lazy(() => import("@/features/invoices/ElectronicInvoicesPage").then((module) => ({ default: module.ElectronicInvoicesPage })));
 const OrderManagerPage = lazy(() => import("@/features/orders/OrderManagerPage").then((module) => ({ default: module.OrderManagerPage })));
+const ClientOrdersPage = lazy(() => import("@/features/client-orders/ClientOrdersPage").then((module) => ({ default: module.ClientOrdersPage })));
 const OrNumbersPage = lazy(() => import("@/features/or-numbers/OrNumbersPage").then((module) => ({ default: module.OrNumbersPage })));
 const OffersPage = lazy(() => import("@/features/offers/OffersPage").then((module) => ({ default: module.OffersPage })));
 const NotesPage = lazy(() => import("@/features/notes/NotesPage").then((module) => ({ default: module.NotesPage })));
+const AiAssistantPage = lazy(() => import("@/features/ai-assistant/AiAssistantPage").then((module) => ({ default: module.AiAssistantPage })));
+const AiAssistantGlobalPopup = lazy(() => import("@/features/ai-assistant/components/AiAssistantGlobalPopup").then((module) => ({ default: module.AiAssistantGlobalPopup })));
 const SupplierPriceListPage = lazy(() => import("@/features/supplier-price-lists/SupplierPriceListPage").then((module) => ({ default: module.SupplierPriceListPage })));
 const DdtBatchExportRunner = lazy(() => import("@/features/ddt-studio/components/DdtBatchExportRunner").then((module) => ({ default: module.DdtBatchExportRunner })));
 const IllidanCinematicOverlay = lazy(() => import("@/shared/easter-eggs/IllidanCinematicOverlay").then((module) => ({ default: module.IllidanCinematicOverlay })));
@@ -93,6 +96,7 @@ export function App() {
   } = useUserStore();
 
   const [quickLookupKey, setQuickLookupKey] = useState<QuickLookupKey | null>(null);
+  const [aiPopupOpen, setAiPopupOpen] = useState(false);
   const [quickLookupNotice, setQuickLookupNotice] = useState<string | null>(null);
   const [isReloadConfirmOpen, setIsReloadConfirmOpen] = useState(false);
   const noticeTimerRef = useRef<number | undefined>(undefined);
@@ -146,6 +150,19 @@ export function App() {
     };
 
     const handleGlobalQuickLookup = (e: KeyboardEvent) => {
+      if (e.key === "F9") {
+        if (!currentUser || Boolean(pendingPasswordSwitch) || Boolean(loadError && !currentUser)) return;
+        e.preventDefault();
+        e.stopPropagation();
+        if (!isPageAllowedForUser(currentUser, "ai-assistant")) {
+          showQuickLookupNotice("Accesso non consentito a questo modulo");
+          return;
+        }
+        setQuickLookupKey(null);
+        setAiPopupOpen((prev) => !prev);
+        return;
+      }
+
       if (e.key !== "F6" && e.key !== "F7" && e.key !== "F8") return;
       if (!currentUser || Boolean(pendingPasswordSwitch) || Boolean(loadError && !currentUser)) return;
 
@@ -509,6 +526,8 @@ export function App() {
         return renderLazyPage(<DashboardPage />);
       case "orders":
         return renderLazyPage(<OrderManagerPage windowId={windowId} />);
+      case "client-orders":
+        return renderLazyPage(<ClientOrdersPage windowId={windowId} />);
       case "price-lists":
         return renderLazyPage(<ProductListPage windowId={windowId} />);
       case "settings":
@@ -535,6 +554,8 @@ export function App() {
         return renderLazyPage(<OffersPage windowId={windowId} />);
       case "notes":
         return renderLazyPage(<NotesPage windowId={windowId} />);
+      case "ai-assistant":
+        return renderLazyPage(<AiAssistantPage />);
       case "supplier-price-lists":
         return renderLazyPage(<SupplierPriceListPage />);
       default:
@@ -557,6 +578,10 @@ export function App() {
 
       {/* 2. Area Desktop MDI con supporto Finestre Flottanti, Ridimensionabili e Massimizzabili */}
       <DesktopWorkspace renderContent={renderWindowContent} />
+
+      <Suspense fallback={null}>
+        <AiAssistantGlobalPopup isOpen={aiPopupOpen} onClose={() => setAiPopupOpen(false)} />
+      </Suspense>
 
       {/* Blocco esplicito se la lettura utenti SQLite fallisce (nessun fallback ad Admin) */}
       {loadError && !currentUser && (

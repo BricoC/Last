@@ -44,6 +44,7 @@ export const OrdersActiveTab: React.FC<OrdersActiveTabProps> = ({
   clearTargetOrder,
 }) => {
   const gridRef = useRef<AgGridReact<OrderItem>>(null);
+  const gridContainerRef = useRef<HTMLDivElement>(null);
   const focusedSupplierRef = useRef<string | null>(null);
   const activeDraftRowKeyRef = useRef<string | null>(null);
   const pendingSaveByRowKeyRef = useRef<Map<string, Promise<void>>>(new Map());
@@ -403,7 +404,14 @@ export const OrdersActiveTab: React.FC<OrdersActiveTabProps> = ({
       activeDraftRowKeyRef.current = null;
       e.api.onSortChanged();
       if (node && targetCol && node.rowIndex !== null && node.rowIndex !== undefined) {
+        e.api.ensureIndexVisible(node.rowIndex, null);
         e.api.setFocusedCell(node.rowIndex, targetCol);
+        requestAnimationFrame(() => {
+          const focusedCell = (gridContainerRef.current ?? document).querySelector<HTMLElement>(".ag-cell-focus");
+          if (focusedCell && document.activeElement !== focusedCell) {
+            focusedCell.focus({ preventScroll: true });
+          }
+        });
       }
     }
   }, []);
@@ -511,6 +519,29 @@ export const OrdersActiveTab: React.FC<OrdersActiveTabProps> = ({
         gridRef.current.api.applyTransaction({ add: [freshEmpty] });
       }
 
+      // Se non c'è un editor aperto e il focus è rimasto dentro la griglia (o perso su body),
+      // mantiene il focus DOM su .ag-cell-focus così le frecce continuano a spostarsi nella tabella.
+      if (
+        gridRef.current?.api &&
+        (gridRef.current.api.getEditingCells?.()?.length ?? 0) === 0 &&
+        !window.__isOrderCellEditing
+      ) {
+        const activeEl = document.activeElement as HTMLElement | null;
+        const isOutsideControl =
+          activeEl &&
+          activeEl !== document.body &&
+          !gridContainerRef.current?.contains(activeEl);
+        if (!isOutsideControl) {
+          requestAnimationFrame(() => {
+            if ((gridRef.current?.api?.getEditingCells?.()?.length ?? 0) > 0 || window.__isOrderCellEditing) return;
+            const focusedCell = (gridContainerRef.current ?? document).querySelector<HTMLElement>(".ag-cell-focus");
+            if (focusedCell && document.activeElement !== focusedCell) {
+              focusedCell.focus({ preventScroll: true });
+            }
+          });
+        }
+      }
+
       // Ricalcola conteggio righe piene
       if (gridRef.current?.api) {
         let count = 0;
@@ -572,21 +603,60 @@ export const OrdersActiveTab: React.FC<OrdersActiveTabProps> = ({
     const ev = e.event as KeyboardEvent;
     if (!ev) return;
 
+    // Quando un editor di cella è aperto, lascia gestire Ctrl+C / Ctrl+V / frecce all'input nativo
+    if ((e.api.getEditingCells?.()?.length ?? 0) > 0 || window.__isOrderCellEditing) {
+      return;
+    }
+
     const isCopy = (ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === "c";
     const isPaste = (ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === "v";
 
     if (isCopy && e.value !== undefined && e.value !== null) {
+      ev.preventDefault();
+      ev.stopPropagation();
       void navigator.clipboard.writeText(String(e.value));
       return;
     }
 
     if (isPaste && e.column.isCellEditable(e.node)) {
+      ev.preventDefault();
+      ev.stopPropagation();
+      const targetNode = e.node;
+      const targetColId = e.column.getColId();
+      const api = e.api;
+
       void navigator.clipboard.readText().then((text) => {
         if (text !== undefined && text !== null) {
-          e.node.setDataValue(e.column.getColId(), text);
+          const cleanText = text.replace(/\r?\n$/, "");
+          targetNode.setDataValue(targetColId, cleanText);
+
+          const resolvedRowIndex = targetNode.rowIndex;
+          if (resolvedRowIndex !== null && resolvedRowIndex !== undefined) {
+            const refocusCell = () => {
+              if ((api.getEditingCells?.()?.length ?? 0) > 0 || window.__isOrderCellEditing) return;
+              api.setFocusedCell(resolvedRowIndex, targetColId);
+              const focusedCell = (gridContainerRef.current ?? document).querySelector<HTMLElement>(".ag-cell-focus");
+              if (focusedCell && document.activeElement !== focusedCell) {
+                focusedCell.focus({ preventScroll: true });
+              }
+            };
+            refocusCell();
+            requestAnimationFrame(refocusCell);
+            window.setTimeout(refocusCell, 50);
+          }
         }
       });
       return;
+    }
+
+    if (isPaste) {
+      ev.preventDefault();
+      ev.stopPropagation();
+      return;
+    }
+
+    if (["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "PageUp", "PageDown"].includes(ev.key)) {
+      ev.stopPropagation();
     }
   }, []);
 
@@ -1073,6 +1143,52 @@ export const OrdersActiveTab: React.FC<OrdersActiveTabProps> = ({
     []
   );
 
+  // Fallback: se il focus DOM è scivolato sul viewport della griglia (es. dopo Ctrl+V / refresh),
+  // impedisce alle frecce di scrollare la visuale e sposta invece la cella attiva nella tabella.
+  const handleGridContainerKeyDown = useCallback((e: React.KeyboardEvent<HTMLDivElement>) => {
+    if (e.defaultPrevented) return;
+    if (!["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].includes(e.key)) return;
+
+    const api = gridRef.current?.api;
+    if (!api) return;
+    if ((api.getEditingCells?.()?.length ?? 0) > 0 || window.__isOrderCellEditing) return;
+
+    const activeEl = document.activeElement as HTMLElement | null;
+    if (activeEl && (activeEl.tagName === "INPUT" || activeEl.tagName === "TEXTAREA")) return;
+
+    const focused = api.getFocusedCell();
+    if (!focused) return;
+
+    e.preventDefault();
+    e.stopPropagation();
+
+    const rowCount = api.getDisplayedRowCount();
+    const cols = api.getAllDisplayedColumns();
+    const currentColIdx = cols.findIndex((c) => c.getColId() === focused.column.getColId());
+    if (rowCount === 0 || currentColIdx === -1) return;
+
+    let nextRow = focused.rowIndex;
+    let nextColIdx = currentColIdx;
+
+    if (e.key === "ArrowDown") nextRow = Math.min(rowCount - 1, nextRow + 1);
+    if (e.key === "ArrowUp") nextRow = Math.max(0, nextRow - 1);
+    if (e.key === "ArrowRight") nextColIdx = Math.min(cols.length - 1, nextColIdx + 1);
+    if (e.key === "ArrowLeft") nextColIdx = Math.max(0, nextColIdx - 1);
+
+    const targetCol = cols[nextColIdx]?.getColId();
+    if (!targetCol) return;
+
+    api.ensureIndexVisible(nextRow, null);
+    api.ensureColumnVisible(targetCol);
+    api.setFocusedCell(nextRow, targetCol);
+    requestAnimationFrame(() => {
+      const focusedCell = (gridContainerRef.current ?? document).querySelector<HTMLElement>(".ag-cell-focus");
+      if (focusedCell && document.activeElement !== focusedCell) {
+        focusedCell.focus({ preventScroll: true });
+      }
+    });
+  }, []);
+
   return (
     <div className="flex flex-col h-full w-full bg-[var(--background)] select-none">
       {/* 1. Barra Strumenti Principale */}
@@ -1175,7 +1291,11 @@ export const OrdersActiveTab: React.FC<OrdersActiveTabProps> = ({
       </div>
 
       {/* 3. Griglia Principale AG Grid (identica a noManV1) */}
-      <div className="flex-1 min-h-0 min-w-0 w-full overflow-hidden p-2">
+      <div
+        ref={gridContainerRef}
+        onKeyDown={handleGridContainerKeyDown}
+        className="flex-1 min-h-0 min-w-0 w-full overflow-hidden p-2"
+      >
         <div className="ag-theme-alpine orders-modern-grid w-full h-full">
           <AgGridReact<OrderItem>
             ref={gridRef}

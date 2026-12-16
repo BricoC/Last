@@ -658,6 +658,62 @@ const MIGRATIONS: Migration[] = [
       await db.addColumnIfMissing("listini_clienti", "project_url", "TEXT");
     },
   },
+  {
+    version: 52,
+    name: "create_client_orders_v52",
+    up: async (db) => {
+      await db.execute(`
+        CREATE TABLE IF NOT EXISTS client_orders (
+          id TEXT PRIMARY KEY,
+          client_name TEXT NOT NULL,
+          destination_name TEXT,
+          order_number TEXT NOT NULL,
+          customer_ref TEXT,
+          order_date TEXT,
+          requested_delivery_date TEXT,
+          total_net REAL DEFAULT 0,
+          total_gross REAL DEFAULT 0,
+          currency TEXT DEFAULT 'EUR',
+          payment_terms TEXT,
+          notes TEXT,
+          source_filename TEXT,
+          source_hash TEXT,
+          status TEXT NOT NULL DEFAULT 'da_consegnare',
+          linked_ddt_numbers TEXT,
+          raw_extracted_json TEXT,
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL,
+          deleted_at TEXT
+        )
+      `);
+      await db.execute(`
+        CREATE TABLE IF NOT EXISTS client_order_items (
+          id TEXT PRIMARY KEY,
+          order_id TEXT NOT NULL,
+          line_number INTEGER NOT NULL DEFAULT 1,
+          article_code TEXT,
+          description TEXT NOT NULL,
+          quantity REAL NOT NULL DEFAULT 0,
+          delivered_quantity REAL NOT NULL DEFAULT 0,
+          unit TEXT,
+          unit_price REAL DEFAULT 0,
+          total_amount REAL DEFAULT 0,
+          requested_delivery_date TEXT,
+          notes TEXT,
+          FOREIGN KEY (order_id) REFERENCES client_orders(id) ON DELETE CASCADE
+        )
+      `);
+      await db.execute(
+        `CREATE INDEX IF NOT EXISTS idx_client_orders_status_date ON client_orders(status, requested_delivery_date)`
+      );
+      await db.execute(
+        `CREATE INDEX IF NOT EXISTS idx_client_orders_number ON client_orders(order_number)`
+      );
+      await db.execute(
+        `CREATE INDEX IF NOT EXISTS idx_client_order_items_order_id ON client_order_items(order_id)`
+      );
+    },
+  },
 ];
 
 const BUSY_RETRY_DELAYS_MS = [150, 300, 600, 1200, 2000];

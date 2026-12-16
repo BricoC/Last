@@ -354,14 +354,20 @@ export class OrderSupabaseService {
           await this.cacheSingleOrderToSqlite(updatedItem);
           return { success: true, data: updatedItem };
         } else {
-          // Insert nuova riga
+          // Insert nuova riga: registra subito remoteId prima dell'await per bloccare l'eco Realtime INSERT
+          if (remoteId) {
+            this.recentlyPushedRemoteIds.add(remoteId);
+            setTimeout(() => this.recentlyPushedRemoteIds.delete(remoteId), 30000);
+          }
           const { data, error } = await supabase.from("ordini").upsert([{ ...remotePayload, id: remoteId }], { onConflict: "id" }).select();
           if (error) throw error;
           if (data && data[0]) {
             const newId = String(data[0].id);
             this.resolvedDrafts.set(localId, newId);
-            this.recentlyPushedRemoteIds.add(newId);
-            setTimeout(() => this.recentlyPushedRemoteIds.delete(newId), 30000);
+            if (newId !== remoteId) {
+              this.recentlyPushedRemoteIds.add(newId);
+              setTimeout(() => this.recentlyPushedRemoteIds.delete(newId), 30000);
+            }
 
             this.mutationGeneration++;
             const insertedItem: OrderItem = {
@@ -887,6 +893,10 @@ export class OrderSupabaseService {
             if (!item.remoteId) {
               item.remoteId = await deterministicUuid(`last:order:${item.targetId}`);
               await this.saveOfflineQueue(this.getOfflineQueue().map((entry) => entry.id === item.id ? item : entry));
+            }
+            if (item.remoteId) {
+              this.recentlyPushedRemoteIds.add(item.remoteId);
+              setTimeout(() => this.recentlyPushedRemoteIds.delete(item.remoteId!), 30000);
             }
             const { data, error } = await supabase.from("ordini")
               .upsert([{ ...item.payload, id: item.remoteId }], { onConflict: "id" }).select();

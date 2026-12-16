@@ -15,6 +15,7 @@ import {
   getDdtErrorMessage,
 } from "../utils/ddtStudioEditorUtils";
 import {
+  copyDdtPdfOnly,
   executeDdtPrint,
   exportDdtPdfToDesktop,
 } from "../utils/ddtExportManager";
@@ -413,15 +414,32 @@ export function useDdtDocumentActions({
   };
 
   // Salva PDF multipagina del DDT direttamente sul Desktop
-  const handleExportPdf = async () => {
+  const handleExportPdf = async (mode: "save" | "copy" | "both" = "save") => {
     setIsExportingPdf(true);
-    showToast("Generazione PDF multipagina del DDT in corso...");
+    showToast(
+      mode === "copy"
+        ? "Generazione e copia PDF negli appunti..."
+        : "Generazione PDF multipagina del DDT in corso..."
+    );
     try {
-      const { filename } = await exportDdtPdfToDesktop(ddt, printPortalRef.current);
-      showToast(`PDF salvato sul Desktop: ${filename}`);
+      if (mode === "copy") {
+        const { filename } = await copyDdtPdfOnly(ddt, printPortalRef.current);
+        showToast(`PDF copiato negli appunti (Ctrl+V): ${filename}`);
+      } else {
+        const { filename, copiedToClipboard } = await exportDdtPdfToDesktop(
+          ddt,
+          printPortalRef.current,
+          { copyToClipboard: mode === "both" }
+        );
+        showToast(
+          copiedToClipboard
+            ? `PDF salvato sul Desktop e copiato (Ctrl+V): ${filename}`
+            : `PDF salvato sul Desktop: ${filename}`
+        );
+      }
     } catch (e: any) {
       console.error("Errore salvataggio PDF:", e);
-      showToast(`Errore salvataggio PDF: ${e?.message || e}`);
+      showToast(`Errore PDF: ${e?.message || e}`);
     } finally {
       setIsExportingPdf(false);
     }

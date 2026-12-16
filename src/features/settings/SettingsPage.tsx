@@ -2,7 +2,7 @@ import { SupabaseConnectionFields } from "./data-import/SupabaseConnectionFields
 import React, { useEffect, useState } from "react";
 import { useThemeStore, ThemePresetId, getBrightnessLevelsForPreset } from "@/shared/stores/useThemeStore";
 import { useUserStore } from "@/shared/stores/useUserStore";
-import { Palette, Sliders, Mail, Database, Shield, RotateCcw, Check, Building2, Users, HardDrive, DownloadCloud, Activity, FileSpreadsheet } from "lucide-react";
+import { Palette, Sliders, Mail, Database, Shield, RotateCcw, Check, Building2, Users, HardDrive, DownloadCloud, Activity, FileSpreadsheet, Sparkles } from "lucide-react";
 import { cn } from "@/shared/utils/cn";
 import { CompanySettingsPanel } from "./CompanySettingsPanel";
 import { EmailSettingsPanel } from "./EmailSettingsPanel";
@@ -14,6 +14,7 @@ import { CloudMonitorPanel } from "./CloudMonitorPanel";
 import { FolderPathsSettingsPanel } from "./FolderPathsSettingsPanel";
 
 import { UserManagementPanel } from "./UserManagementPanel";
+import { AiAssistantSettingsPanel } from "./AiAssistantSettingsPanel";
 
 export const SettingsPage: React.FC = () => {
   const { theme, setPreset, setBrightness, resetTheme } = useThemeStore();
@@ -99,6 +100,7 @@ export const SettingsPage: React.FC = () => {
             { id: "updater", label: "Aggiornamenti", icon: <DownloadCloud className="w-4 h-4" /> },
             { id: "database", label: "Cloud & Database", icon: <Database className="w-4 h-4" /> },
             { id: "cloud-monitor", label: "Monitoraggio Cloud", icon: <Activity className="w-4 h-4" /> },
+            { id: "ai", label: "Assistente AI", icon: <Sparkles className="w-4 h-4" /> },
             { id: "security", label: "Sicurezza & Permessi", icon: <Shield className="w-4 h-4" /> },
           ].map((item) => (
             <button
@@ -153,6 +155,10 @@ export const SettingsPage: React.FC = () => {
         ) : activeNav === "cloud-monitor" ? (
           <div className="flex-1 min-w-0">
             <CloudMonitorPanel />
+          </div>
+        ) : activeNav === "ai" ? (
+          <div className="flex-1 min-w-0">
+            <AiAssistantSettingsPanel />
           </div>
         ) : activeNav === "general" ? (
           <div className="flex-1 min-w-0 space-y-4">

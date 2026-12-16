@@ -60,6 +60,26 @@ export const SupplierEditor = forwardRef((props: SupplierEditorParams, ref) => {
   const filteredRef = useRef<Supplier[]>([]);
   const showListRef = useRef(false);
   const selectedIndexRef = useRef(0);
+  const suppliersRef = useRef<Supplier[]>(suppliers);
+  suppliersRef.current = suppliers;
+  const initializedSelectionRef = useRef(false);
+  const pendingInitialCharRef = useRef<{ char: string; active: boolean }>({
+    char: isTypedChar && props.eventKey ? props.eventKey : "",
+    active: isTypedChar,
+  });
+
+  const applyInitialFocusAndSelection = () => {
+    if (!inputRef.current) return;
+    inputRef.current.focus();
+    if (initializedSelectionRef.current) return;
+    initializedSelectionRef.current = true;
+    if (isTypedChar || props.eventKey === "F2") {
+      const len = inputRef.current.value.length;
+      inputRef.current.setSelectionRange(len, len);
+    } else {
+      inputRef.current.select();
+    }
+  };
 
   const syncValue = (v: string) => {
     valueRef.current = v;
@@ -101,15 +121,7 @@ export const SupplierEditor = forwardRef((props: SupplierEditorParams, ref) => {
     getValue: () => valueRef.current,
     isPopup: () => false,
     afterGuiAttached: () => {
-      if (inputRef.current) {
-        inputRef.current.focus();
-        if (isTypedChar) {
-          const len = inputRef.current.value.length;
-          inputRef.current.setSelectionRange(len, len);
-        } else {
-          inputRef.current.select();
-        }
-      }
+      applyInitialFocusAndSelection();
       updateDropdownPosition();
     },
     focusIn: () => {
@@ -119,10 +131,11 @@ export const SupplierEditor = forwardRef((props: SupplierEditorParams, ref) => {
 
   const openList = (v?: string) => {
     const src = (v !== undefined ? v : valueRef.current).trim().toLowerCase();
+    const list = suppliersRef.current;
     const f =
       src.length === 0
-        ? suppliers
-        : suppliers.filter((s) => s.name?.toLowerCase().includes(src));
+        ? list
+        : list.filter((s) => s.name?.toLowerCase().includes(src));
     syncFiltered(f);
     syncShow(f.length > 0);
     syncIndex(0);
@@ -131,17 +144,25 @@ export const SupplierEditor = forwardRef((props: SupplierEditorParams, ref) => {
 
   useEffect(() => {
     window.__isOrderCellEditing = true;
-    if (inputRef.current) {
-      inputRef.current.focus();
-      if (isTypedChar) {
-        const len = inputRef.current.value.length;
-        inputRef.current.setSelectionRange(len, len);
-      } else {
-        inputRef.current.select();
-      }
-    }
+    applyInitialFocusAndSelection();
     updateDropdownPosition();
     openList(valueRef.current);
+
+    const clearGuardTimer = window.setTimeout(() => {
+      pendingInitialCharRef.current.active = false;
+    }, 0);
+
+    const el = inputRef.current;
+    const handleBeforeInput = (e: InputEvent) => {
+      if (
+        pendingInitialCharRef.current.active &&
+        e.data &&
+        e.data.toLowerCase() === pendingInitialCharRef.current.char.toLowerCase()
+      ) {
+        e.preventDefault();
+        pendingInitialCharRef.current.active = false;
+      }
+    };
 
     const captureHandler = (e: KeyboardEvent) => {
       if (!showListRef.current || filteredRef.current.length === 0) return;
@@ -170,12 +191,15 @@ export const SupplierEditor = forwardRef((props: SupplierEditorParams, ref) => {
       }
     };
 
+    el?.addEventListener("beforeinput", handleBeforeInput);
     document.addEventListener("keydown", captureHandler, true);
     return () => {
+      window.clearTimeout(clearGuardTimer);
       window.__isOrderCellEditing = false;
+      el?.removeEventListener("beforeinput", handleBeforeInput);
       document.removeEventListener("keydown", captureHandler, true);
     };
-  }, [suppliers]);
+  }, []);
 
   const handleChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     syncValue(e.target.value);

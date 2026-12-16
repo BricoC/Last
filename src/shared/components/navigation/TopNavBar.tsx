@@ -151,6 +151,18 @@ export const ALL_TOPBAR_NAV_MODULES: NavModule[] = [
     ),
   },
   {
+    id: "client-orders",
+    title: "Ordini Clienti",
+    componentId: "client-orders",
+    accentColor: "#8b5cf6",
+    icon: (
+      <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+        <rect x="3" y="4" width="18" height="16" rx="3" fill="#8b5cf6" />
+        <path d="M7 9h10M7 13h7M7 17h5" stroke="#ede9fe" strokeWidth="2" strokeLinecap="round" />
+      </svg>
+    ),
+  },
+  {
     id: "ddt-list",
     title: "DDT List",
     componentId: "ddt-list",
@@ -228,6 +240,21 @@ export const ALL_TOPBAR_NAV_MODULES: NavModule[] = [
         <path d="M14 9h4.5l3 3.5V16H14V9z" fill="#fb923c" />
         <circle cx="7" cy="17.5" r="2.2" fill="#fed7aa" />
         <circle cx="17.5" cy="17.5" r="2.2" fill="#fed7aa" />
+      </svg>
+    ),
+  },
+  {
+    id: "ai-assistant",
+    title: "Assistente AI",
+    componentId: "ai-assistant",
+    accentColor: "#8b5cf6",
+    icon: (
+      <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+        <path
+          d="M12 2l2.1 5.9L20 10l-5.9 2.1L12 18l-2.1-5.9L4 10l5.9-2.1L12 2z"
+          fill="#8b5cf6"
+        />
+        <circle cx="19" cy="19" r="2.2" fill="#c4b5fd" />
       </svg>
     ),
   },
@@ -624,6 +651,10 @@ export const TopNavBar: React.FC = () => {
         }
       }
     }
+    if (!list.includes("ai-assistant")) {
+      const dashIdx = list.indexOf("dashboard");
+      list.splice(dashIdx !== -1 ? dashIdx : 0, 0, "ai-assistant");
+    }
     return list;
   }, [userOrder]);
 
@@ -789,7 +820,7 @@ export const TopNavBar: React.FC = () => {
                 )}
               >
                 {mod.icon}
-                <span>{mod.title}</span>
+                {mod.id !== "ai-assistant" && <span>{mod.title}</span>}
                 {matchingWindows.length > 1 && (
                   <span className="px-1 rounded text-[10px] font-bold bg-[var(--primary)]/20 text-[var(--primary)]">
                     {matchingWindows.length}

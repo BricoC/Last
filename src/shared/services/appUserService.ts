@@ -10,6 +10,7 @@ export const ALL_APP_PAGE_MODULES: AppPageModule[] = [
   { id: "dashboard", title: "Dashboard", category: "operativo" },
   { id: "ddt-studio", title: "DDT Studio", category: "operativo" },
   { id: "orders", title: "Order Manager", category: "operativo" },
+  { id: "client-orders", title: "Ordini Clienti", category: "operativo" },
   { id: "price-lists", title: "Listino Generale", category: "commerciale" },
   { id: "client-lists", title: "Listini Clienti", category: "commerciale" },
   { id: "quotes", title: "Preventivi", category: "commerciale" },
@@ -17,6 +18,7 @@ export const ALL_APP_PAGE_MODULES: AppPageModule[] = [
   { id: "clients", title: "Clienti", category: "commerciale" },
   { id: "supplier-price-lists", title: "Listini Fornitori", category: "commerciale" },
   { id: "notes", title: "Note", category: "operativo" },
+  { id: "ai-assistant", title: "Assistente AI", category: "operativo" },
   { id: "or-numbers", title: "OR Numbers", category: "operativo" },
   { id: "ddt-list", title: "DDT List", category: "archivio" },
   { id: "ddt-articles", title: "DDT Articoli", category: "archivio" },
@@ -28,9 +30,11 @@ export const ALL_APP_PAGE_MODULES: AppPageModule[] = [
 export const DEFAULT_ALLOWED_PAGES = ALL_APP_PAGE_MODULES.map((m) => m.id);
 
 export const DEFAULT_TOPBAR_ORDER: string[] = [
+  "ai-assistant",
   "dashboard",
   "ddt-studio",
   "orders",
+  "client-orders",
   "price-lists",
   "client-lists",
   "quotes",
@@ -211,6 +215,7 @@ const DEFAULT_USERS: Omit<AppUser, "created_at">[] = [
     allowed_pages: [
       "dashboard",
       "orders",
+  "client-orders",
       "ddt-studio",
       "price-lists",
       "client-lists",
@@ -222,6 +227,7 @@ const DEFAULT_USERS: Omit<AppUser, "created_at">[] = [
       "ddt-list",
       "ddt-articles",
       "ddt-archive",
+      "ai-assistant",
     ],
     theme_preset: "avorio",
     theme_brightness: 3,
@@ -243,6 +249,7 @@ const DEFAULT_USERS: Omit<AppUser, "created_at">[] = [
     allowed_pages: [
       "dashboard",
       "orders",
+  "client-orders",
       "ddt-studio",
       "price-lists",
       "client-lists",
@@ -254,6 +261,7 @@ const DEFAULT_USERS: Omit<AppUser, "created_at">[] = [
       "ddt-list",
       "ddt-articles",
       "ddt-archive",
+      "ai-assistant",
     ],
     theme_preset: "nero-oled",
     theme_brightness: 1,
@@ -334,6 +342,41 @@ export class AppUserService {
         );
       } catch {
         // Nessun aggiornamento necessario
+      }
+
+      // Abilita di default Assistente AI per tutti i profili esistenti (una sola volta)
+      try {
+        const migKey = "migration_ai_assistant_default_v1";
+        const migRows = await db.select<{ value: string }[]>(
+          "SELECT value FROM app_preferences WHERE key = $1 LIMIT 1",
+          [migKey]
+        );
+        if (!migRows || migRows.length === 0) {
+          const allUsers = await db.select<{ id: string; allowed_pages: string | null }[]>(
+            "SELECT id, allowed_pages FROM app_users"
+          );
+          for (const row of allUsers || []) {
+            if (!row.allowed_pages) continue;
+            try {
+              const parsed = JSON.parse(row.allowed_pages);
+              if (Array.isArray(parsed) && !parsed.includes("ai-assistant")) {
+                parsed.push("ai-assistant");
+                await db.execute("UPDATE app_users SET allowed_pages = $1 WHERE id = $2", [
+                  JSON.stringify(parsed),
+                  row.id,
+                ]);
+              }
+            } catch {
+              // ignore malformed json
+            }
+          }
+          await db.execute(
+            "INSERT OR REPLACE INTO app_preferences (key, value, updated_at) VALUES ($1, '1', datetime('now'))",
+            [migKey]
+          );
+        }
+      } catch {
+        // Tabella app_preferences non ancora pronta o errore non bloccante
       }
 
       // Verifica se ci sono utenti, altrimenti effettua il seed iniziale

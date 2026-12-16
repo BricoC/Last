@@ -1,6 +1,6 @@
 import React, { useState, useRef, useEffect, useCallback } from "react";
 import { WindowItem, useWindowStore, SnapSlotType, requestWindowClose } from "@/shared/stores/useWindowStore";
-import { Minus, Square, Copy, X, Plus, Grid2X2, LayoutGrid, FileText, ShoppingCart, Tag, Calculator, Settings as SettingsIcon, Package, Users, Hash, ClipboardList, StickyNote, CheckCircle2, AlertTriangle } from "lucide-react";
+import { Minus, Square, Copy, X, Plus, Grid2X2, LayoutGrid, FileText, ShoppingCart, Tag, Calculator, Settings as SettingsIcon, Package, Users, Hash, ClipboardList, StickyNote, Sparkles, CheckCircle2, AlertTriangle } from "lucide-react";
 import { cn } from "@/shared/utils/cn";
 
 type ResizeDirection = "n" | "s" | "e" | "w" | "ne" | "nw" | "se" | "sw";
@@ -11,10 +11,12 @@ const MODULE_ICONS: Record<string, React.ReactNode> = {
   "ddt-studio": <FileText className="w-4 h-4 text-amber-400" />,
   "or-numbers": <Hash className="w-4 h-4 text-emerald-400" />,
   orders: <ShoppingCart className="w-4 h-4 text-cyan-400" />,
+  "client-orders": <ClipboardList className="w-4 h-4 text-violet-400" />,
   quotes: <Calculator className="w-4 h-4 text-purple-400" />,
   offers: <ClipboardList className="w-4 h-4 text-blue-400" />,
   clients: <Users className="w-4 h-4 text-teal-400" />,
   notes: <StickyNote className="w-4 h-4 text-amber-400" />,
+  "ai-assistant": <Sparkles className="w-4 h-4 text-violet-400" />,
   settings: <SettingsIcon className="w-4 h-4 text-slate-300" />,
 };
 
