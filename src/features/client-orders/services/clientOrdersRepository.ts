@@ -1,4 +1,5 @@
 import { getDatabase, withSqliteBusyRetry } from "@/shared/data-layer/database";
+import { MonetaryValue } from "@/shared/domain/monetaryValue";
 import type {
   ClientOrder,
   ClientOrderItem,
@@ -17,6 +18,14 @@ function makeUuid(): string {
 
 async function ensureClientOrdersTables(): Promise<void> {
   const db = await getDatabase();
+  try {
+    const orderCols = await db.select<{ name: string }[]>(`PRAGMA table_info(client_orders)`);
+    if (!orderCols.some((c) => c.name === "internal_notes")) {
+      await db.execute(`ALTER TABLE client_orders ADD COLUMN internal_notes TEXT DEFAULT ''`);
+    }
+  } catch {
+    // colonna già presente
+  }
   await db.execute(`
     CREATE TABLE IF NOT EXISTS client_orders (
       id TEXT PRIMARY KEY,
@@ -31,6 +40,7 @@ async function ensureClientOrdersTables(): Promise<void> {
       currency TEXT DEFAULT 'EUR',
       payment_terms TEXT,
       notes TEXT,
+      internal_notes TEXT DEFAULT '',
       source_filename TEXT,
       source_hash TEXT,
       status TEXT NOT NULL DEFAULT 'da_consegnare',
@@ -41,6 +51,14 @@ async function ensureClientOrdersTables(): Promise<void> {
       deleted_at TEXT
     )
   `);
+  try {
+    const orderCols = await db.select<{ name: string }[]>(`PRAGMA table_info(client_orders)`);
+    if (!orderCols.some((c) => c.name === "internal_notes")) {
+      await db.execute(`ALTER TABLE client_orders ADD COLUMN internal_notes TEXT DEFAULT ''`);
+    }
+  } catch {
+    // colonna già presente
+  }
   await db.execute(`
     CREATE TABLE IF NOT EXISTS client_order_items (
       id TEXT PRIMARY KEY,
@@ -52,12 +70,74 @@ async function ensureClientOrdersTables(): Promise<void> {
       delivered_quantity REAL NOT NULL DEFAULT 0,
       unit TEXT,
       unit_price REAL DEFAULT 0,
+      discount_pct TEXT DEFAULT '',
       total_amount REAL DEFAULT 0,
       requested_delivery_date TEXT,
       notes TEXT,
+      delivery_source TEXT DEFAULT '',
       FOREIGN KEY (order_id) REFERENCES client_orders(id) ON DELETE CASCADE
     )
   `);
+  try {
+    const cols = await db.select<{ name: string }[]>(`PRAGMA table_info(client_order_items)`);
+    if (!cols.some((c) => c.name === "delivery_source")) {
+      try {
+    const orderCols = await db.select<{ name: string }[]>(`PRAGMA table_info(client_orders)`);
+    if (!orderCols.some((c) => c.name === "internal_notes")) {
+      await db.execute(`ALTER TABLE client_orders ADD COLUMN internal_notes TEXT DEFAULT ''`);
+    }
+  } catch {
+    // colonna già presente
+  }
+  await db.execute(`ALTER TABLE client_order_items ADD COLUMN delivery_source TEXT DEFAULT ''`);
+    }
+    if (!cols.some((c) => c.name === "discount_pct")) {
+      try {
+    const orderCols = await db.select<{ name: string }[]>(`PRAGMA table_info(client_orders)`);
+    if (!orderCols.some((c) => c.name === "internal_notes")) {
+      await db.execute(`ALTER TABLE client_orders ADD COLUMN internal_notes TEXT DEFAULT ''`);
+    }
+  } catch {
+    // colonna già presente
+  }
+  await db.execute(`ALTER TABLE client_order_items ADD COLUMN discount_pct TEXT DEFAULT ''`);
+    }
+  } catch {
+    // colonna già presente
+  }
+}
+
+export function computeOrderItemDiscountPct(params: {
+  discountPct?: string | null;
+  quantity: number;
+  unitPrice: number;
+  totalAmount: number;
+}): string {
+  const explicit = String(params.discountPct ?? "")
+    .trim()
+    .replace(/%/g, "")
+    .replace(/,/g, ".");
+  if (explicit && explicit !== "0" && explicit !== "0.00") {
+    return explicit;
+  }
+  const qty = Number(params.quantity || 0);
+  const price = Number(params.unitPrice || 0);
+  const total = Number(params.totalAmount || 0);
+  if (qty <= 0 || price <= 0 || total <= 0) return "0";
+
+  const gross = qty * price;
+  if (total >= gross - 0.005) return "0";
+
+  const rawPct = ((gross - total) / gross) * 100;
+  if (rawPct <= 0.01 || rawPct >= 100) return "0";
+
+  // Arrotonda a multipli di 0.5% se riproduce esattamente il totale al centesimo (es. 48.38 / 50.40 -> 4%)
+  const nearestHalf = Math.round(rawPct * 2) / 2;
+  const snappedTotal = Number((gross * (1 - nearestHalf / 100)).toFixed(2));
+  if (Math.abs(snappedTotal - Number(total.toFixed(2))) <= 0.01) {
+    return String(nearestHalf);
+  }
+  return String(Number(rawPct.toFixed(2)));
 }
 
 export async function listClientOrders(): Promise<ClientOrder[]> {
@@ -82,7 +162,11 @@ export async function listClientOrders(): Promise<ClientOrder[]> {
   if (orders.length === 0) return [];
 
   const items = await db.select<any[]>(
-    `SELECT i.*
+    `SELECT i.id, i.order_id, i.line_number, i.article_code, i.description,
+            i.quantity, i.delivered_quantity, i.unit, i.unit_price,
+            COALESCE(i.discount_pct, '') AS discount_pct,
+            i.total_amount,
+            i.requested_delivery_date, i.notes, COALESCE(i.delivery_source, '') AS delivery_source
      FROM client_order_items i
      INNER JOIN client_orders o ON o.id = i.order_id
      WHERE o.deleted_at IS NULL
@@ -91,22 +175,33 @@ export async function listClientOrders(): Promise<ClientOrder[]> {
 
   const itemsByOrder = new Map<string, ClientOrderItem[]>();
   for (const row of items) {
-    const list = itemsByOrder.get(row.order_id) || [];
+    const orderKey = String(row.order_id || "");
+    const list = itemsByOrder.get(orderKey) || [];
+    const quantity = Number(row.quantity || 0);
+    const unitPrice = Number(row.unit_price || 0);
+    const totalAmount = Number(row.total_amount || 0);
     list.push({
       id: String(row.id),
-      order_id: String(row.order_id),
+      order_id: orderKey,
       line_number: Number(row.line_number || 1),
       article_code: String(row.article_code || ""),
       description: String(row.description || ""),
-      quantity: Number(row.quantity || 0),
+      quantity,
       delivered_quantity: Number(row.delivered_quantity || 0),
       unit: String(row.unit || "PZ"),
-      unit_price: Number(row.unit_price || 0),
-      total_amount: Number(row.total_amount || 0),
+      unit_price: unitPrice,
+      discount_pct: computeOrderItemDiscountPct({
+        discountPct: row.discount_pct,
+        quantity,
+        unitPrice,
+        totalAmount,
+      }),
+      total_amount: totalAmount,
       requested_delivery_date: String(row.requested_delivery_date || ""),
       notes: String(row.notes || ""),
+      delivery_source: (row.delivery_source || "") as "ddt" | "manual" | "",
     });
-    itemsByOrder.set(row.order_id, list);
+    itemsByOrder.set(orderKey, list);
   }
 
   return orders.map((o) => ({
@@ -122,6 +217,7 @@ export async function listClientOrders(): Promise<ClientOrder[]> {
     currency: String(o.currency || "EUR"),
     payment_terms: String(o.payment_terms || ""),
     notes: String(o.notes || ""),
+    internal_notes: String(o.internal_notes || ""),
     source_filename: String(o.source_filename || ""),
     source_hash: String(o.source_hash || ""),
     status: (o.status || "da_consegnare") as ClientOrderStatus,
@@ -221,12 +317,18 @@ export async function saveClientOrderFromExtraction(params: {
     );
 
     for (const item of extracted.items) {
+      const effectiveDiscount = computeOrderItemDiscountPct({
+        discountPct: item.discountPct,
+        quantity: item.quantity,
+        unitPrice: item.unitPrice,
+        totalAmount: item.totalAmount,
+      });
       await db.execute(
         `INSERT INTO client_order_items (
           id, order_id, line_number, article_code, description,
-          quantity, delivered_quantity, unit, unit_price, total_amount,
+          quantity, delivered_quantity, unit, unit_price, discount_pct, total_amount,
           requested_delivery_date, notes
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
           makeUuid(),
           orderId,
@@ -237,6 +339,7 @@ export async function saveClientOrderFromExtraction(params: {
           0,
           item.unit,
           item.unitPrice,
+          effectiveDiscount,
           item.totalAmount,
           item.requestedDeliveryDate,
           item.notes,
@@ -280,19 +383,21 @@ export function computeDynamicOrderStatus(
 export async function updateClientOrderItemDelivery(
   orderId: string,
   itemId: string,
-  deliveredQuantity: number
+  deliveredQuantity: number,
+  source: "manual" | "ddt" = "manual"
 ): Promise<ClientOrderStatus> {
   await ensureClientOrdersTables();
   const db = await getDatabase();
   const now = new Date().toISOString();
   const safeQty = Math.max(0, Number(deliveredQuantity) || 0);
+  const nextSource = safeQty > 0 ? source : "";
 
   let nextStatus: ClientOrderStatus = "da_consegnare";
 
   await withSqliteBusyRetry(async () => {
     await db.execute(
-      `UPDATE client_order_items SET delivered_quantity = ? WHERE id = ? AND order_id = ?`,
-      [safeQty, itemId, orderId]
+      `UPDATE client_order_items SET delivered_quantity = ?, delivery_source = ? WHERE id = ? AND order_id = ?`,
+      [safeQty, nextSource, itemId, orderId]
     );
 
     const rows = await db.select<any[]>(
@@ -331,12 +436,12 @@ export async function updateClientOrderStatus(
     );
     if (status === "consegnato") {
       await db.execute(
-        `UPDATE client_order_items SET delivered_quantity = quantity WHERE order_id = ?`,
+        `UPDATE client_order_items SET delivered_quantity = quantity, delivery_source = CASE WHEN COALESCE(delivery_source, '') = '' THEN 'manual' ELSE delivery_source END WHERE order_id = ?`,
         [orderId]
       );
     } else if (status === "da_consegnare") {
       await db.execute(
-        `UPDATE client_order_items SET delivered_quantity = 0 WHERE order_id = ?`,
+        `UPDATE client_order_items SET delivered_quantity = 0, delivery_source = '' WHERE order_id = ?`,
         [orderId]
       );
     }
@@ -384,7 +489,15 @@ export async function updateClientOrderFields(
   values.push(orderId);
 
   await withSqliteBusyRetry(async () => {
-    await db.execute(`UPDATE client_orders SET ${sets.join(", ")} WHERE id = ?`, values);
+    try {
+    const orderCols = await db.select<{ name: string }[]>(`PRAGMA table_info(client_orders)`);
+    if (!orderCols.some((c) => c.name === "internal_notes")) {
+      await db.execute(`ALTER TABLE client_orders ADD COLUMN internal_notes TEXT DEFAULT ''`);
+    }
+  } catch {
+    // colonna già presente
+  }
+  await db.execute(`UPDATE client_orders SET ${sets.join(", ")} WHERE id = ?`, values);
   });
 }
 
@@ -400,6 +513,21 @@ export async function softDeleteClientOrder(orderId: string): Promise<void> {
   });
 }
 
+export async function updateClientOrderInternalNotes(
+  orderId: string,
+  internalNotes: string
+): Promise<void> {
+  await ensureClientOrdersTables();
+  const db = await getDatabase();
+  const now = new Date().toISOString();
+  await withSqliteBusyRetry(async () => {
+    await db.execute(
+      `UPDATE client_orders SET internal_notes = ?, updated_at = ? WHERE id = ?`,
+      [internalNotes, now, orderId]
+    );
+  });
+}
+
 export function cleanOrderItemDescription(raw: string): string {
   let text = String(raw ?? "").trim();
   if (!text) return "";
@@ -407,8 +535,17 @@ export function cleanOrderItemDescription(raw: string): string {
   // Rimuove tutto da "Centro di costo" / "C.d.C." / "CdC:" in poi
   text = text.replace(/\bcentro\s+di\s+costo\b[\s\S]*$/i, "");
   text = text.replace(/\bc\.?\s*d\.?\s*c\.?\s*[:\-]?[\s\S]*$/i, "");
-  // Rimuove eventuali riferimenti finali a DDT già citati (es. "ddt 3212 del 7/12")
-  text = text.replace(/\bddt\s*(?:n\.?|nr\.?|n°)?\s*\d+[\s\S]*$/i, "");
+  // Rimuove eventuali riferimenti a DDT (es. "ddt 3212 del 7/12" o "ddt.3239 10/12/26" o "DDT 3197") senza cancellare l'articolo dopo
+  text = text.replace(
+    /\bddt[.\s]*(?:n\.?|nr\.?|n°)?\s*\d+(?:\s*(?:del\s*)?\d{1,2}[./-]\d{1,2}(?:[./-]\d{2,4})?)?/gi,
+    " "
+  );
+
+  // Rimuove eventuali numeri di serie / matricola da DDT (es. "S.N.R5964", "S.N.: A0052H-2026", "S/N: ABC123")
+  text = text.replace(
+    /\b(?:s\.?\s*n\.?|s\/n)\s*[:\-]?\s*[a-z0-9]*\d[a-z0-9\-./]*/gi,
+    " "
+  );
 
   return text
     .toUpperCase()
@@ -417,23 +554,132 @@ export function cleanOrderItemDescription(raw: string): string {
     .trim();
 }
 
+const UNIT_TOKENS = new Set([
+  "MM",
+  "CM",
+  "MT",
+  "M",
+  "ML",
+  "LT",
+  "L",
+  "KG",
+  "GR",
+  "G",
+  "NR",
+  "PZ",
+  "CF",
+  "CFZ",
+  "EA",
+  "X",
+]);
+
+function extractNumbersAndWords(cleanedUpper: string): {
+  numbers: string[];
+  words: string[];
+} {
+  // Estrae tutte le sequenze numeriche (es. "50" da "MM50X50MT" -> ["50", "50"])
+  const numbers = cleanedUpper.match(/\d+(?:[.,]\d+)?/g) || [];
+  // Sostituisce i numeri e i separatori "X" tra numeri con spazi per isolare le parole descrittive
+  const withoutNums = cleanedUpper
+    .replace(/\d+(?:[.,]\d+)?/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+
+  const words = withoutNums
+    .split(" ")
+    .filter((w) => w.length >= 2 && !UNIT_TOKENS.has(w));
+
+  return { numbers, words };
+}
+
+function levenshteinDistance(a: string, b: string): number {
+  const m = a.length;
+  const n = b.length;
+  const dp: number[] = Array.from({ length: n + 1 }, (_, j) => j);
+  for (let i = 1; i <= m; i++) {
+    let prev = dp[0];
+    dp[0] = i;
+    for (let j = 1; j <= n; j++) {
+      const temp = dp[j];
+      if (a[i - 1] === b[j - 1]) {
+        dp[j] = prev;
+      } else {
+        dp[j] = 1 + Math.min(prev, dp[j], dp[j - 1]);
+      }
+      prev = temp;
+    }
+  }
+  return dp[n];
+}
+
+function wordsAreSimilar(w1: string, w2: string): boolean {
+  if (w1 === w2) return true;
+  // Plurale/genere italiano su parole di 4 lettere (es. LAMA <-> LAME, VITE <-> VITI)
+  if (w1.length === 4 && w2.length === 4 && w1.slice(0, 3) === w2.slice(0, 3)) {
+    return true;
+  }
+  const minLen = Math.min(w1.length, w2.length);
+  const maxLen = Math.max(w1.length, w2.length);
+  // Abbreviazioni per prefisso (es. UNIV <-> UNIVERSALE, PNEUM <-> PNEUMATICHE, CIL <-> CILINDR)
+  if (
+    (minLen >= 4 || (minLen === 3 && maxLen >= 5)) &&
+    (w1.startsWith(w2) || w2.startsWith(w1))
+  ) {
+    return true;
+  }
+  if (maxLen < 5) return false;
+  const dist = levenshteinDistance(w1, w2);
+  return 1 - dist / maxLen >= 0.71;
+}
+
 export function doItemDescriptionsMatch(orderDesc: string, ddtDesc: string): boolean {
   const a = cleanOrderItemDescription(orderDesc);
   const b = cleanOrderItemDescription(ddtDesc);
   if (!a || !b) return false;
   if (a === b) return true;
+
+  const parsedA = extractNumbersAndWords(a);
+  const parsedB = extractNumbersAndWords(b);
+
+  // Controllo RIGIDO sui numeri/misure (evita falsi positivi tra 5x20 vs 5x30, Beta 10 vs 13, Loctite 638 vs 243)
+  if (parsedA.numbers.length > 0 && parsedB.numbers.length > 0) {
+    const setA = new Set(parsedA.numbers);
+    const setB = new Set(parsedB.numbers);
+    const shorter = parsedA.numbers.length <= parsedB.numbers.length ? parsedA.numbers : parsedB.numbers;
+    const longerSet = parsedA.numbers.length <= parsedB.numbers.length ? setB : setA;
+
+    for (const num of shorter) {
+      if (!longerSet.has(num)) {
+        return false;
+      }
+    }
+  } else if (parsedA.numbers.length !== parsedB.numbers.length) {
+    // Se uno ha numeri/codici modello e l'altro non ha alcun numero, evita match rischiosi se le parole non sono identiche
+    if (parsedA.words.join(" ") !== parsedB.words.join(" ")) {
+      return false;
+    }
+  }
+
   if (a.length >= 6 && b.length >= 6 && (a.includes(b) || b.includes(a))) {
     return true;
   }
 
-  const tokensA = a.split(" ").filter((t) => t.length >= 2);
-  const tokensB = b.split(" ").filter((t) => t.length >= 2);
-  if (tokensA.length === 0 || tokensB.length === 0) return false;
+  const wordsA = parsedA.words;
+  const wordsB = parsedB.words;
+  if (wordsA.length === 0 || wordsB.length === 0) return false;
 
-  const setB = new Set(tokensB);
-  const common = tokensA.filter((t) => setB.has(t)).length;
-  const minLen = Math.min(tokensA.length, tokensB.length);
-  return common / minLen >= 0.8;
+  const shorterWords = wordsA.length <= wordsB.length ? wordsA : wordsB;
+  const longerWords = wordsA.length <= wordsB.length ? wordsB : wordsA;
+  const common = shorterWords.filter((w1) =>
+    longerWords.some((w2) => wordsAreSimilar(w1, w2))
+  ).length;
+  // Se tutte le parole della descrizione più corta (es. DDT) sono presenti nell'altra (es. ordine), ok;
+  // altrimenti richiedi alta corrispondenza su entrambi i lati per evitare falsi positivi (es. FIAMMA OGIVA vs OGIVA PUNTA TONDA)
+  if (common === shorterWords.length) return true;
+  return (
+    common / shorterWords.length >= 0.8 &&
+    common / longerWords.length >= 0.75
+  );
 }
 
 export function parseFlexibleDateMs(raw: string): number | null {
@@ -498,6 +744,24 @@ export function extractPureDdtCitations(linkedDdtNumbers: string): string[] {
     .filter((s) => Boolean(s) && !/^20\d{2}[./]\d{1,4}$/.test(s));
 }
 
+export function extractDdtNumbersFromOrder(
+  order: Pick<ClientOrder, "linked_ddt_numbers" | "notes" | "items">
+): string[] {
+  const found = new Set<string>(extractPureDdtCitations(order.linked_ddt_numbers));
+  const sources = [
+    order.notes || "",
+    ...(order.items || []).map((i) => i.description || ""),
+  ];
+  const regex = /\bddt[.\s]*(?:n\.?|nr\.?|n°)?\s*(\d{1,6})\b/gi;
+  for (const src of sources) {
+    let m: RegExpExecArray | null;
+    while ((m = regex.exec(src)) !== null) {
+      if (m[1]) found.add(m[1]);
+    }
+  }
+  return Array.from(found);
+}
+
 export async function findMatchingQuotesForOrders(
   orders: ClientOrder[]
 ): Promise<Map<string, MatchedQuoteInfo[]>> {
@@ -555,7 +819,7 @@ export async function findMatchingDdtsForOrders(
   let ddts: any[] = [];
   try {
     ddts = await db.select<any[]>(
-      `SELECT id, doc_number, doc_date, client_name, order_reference
+      `SELECT id, doc_number, doc_date, client_name, order_reference, total_taxable_subunits
        FROM ddt_documents
        WHERE deleted_at IS NULL
          AND (
@@ -573,7 +837,7 @@ export async function findMatchingDdtsForOrders(
     const matches: MatchedDdtInfo[] = [];
     const ordNum = order.order_number.trim().toUpperCase();
     const custRef = order.customer_ref.trim().toUpperCase();
-    const linkedNums = extractPureDdtCitations(order.linked_ddt_numbers).map((s) =>
+    const linkedNums = extractDdtNumbersFromOrder(order).map((s) =>
       s.toUpperCase()
     );
 
@@ -597,6 +861,7 @@ export async function findMatchingDdtsForOrders(
           doc_date: ddtDate,
           client_name: String(ddt.client_name || ""),
           order_reference: String(ddt.order_reference || ""),
+          total_taxable: MonetaryValue.fromSubunits(ddt.total_taxable_subunits || 0).toNumber(),
         });
       }
     }
@@ -606,6 +871,43 @@ export async function findMatchingDdtsForOrders(
   }
 
   return result;
+}
+
+export function isCumulativeDdtTotalMatch(
+  order: Pick<ClientOrder, "total_net" | "linked_ddt_numbers" | "notes" | "items">,
+  matchedDdts: MatchedDdtInfo[]
+): boolean {
+  if (matchedDdts.length === 0 || order.items.length === 0) return false;
+  const itemsSum = order.items.reduce((acc, it) => acc + Number(it.total_amount || 0), 0);
+  const orderTotal = Number(order.total_net || 0) || itemsSum;
+  if (orderTotal <= 0) return false;
+
+  const textBlob = [
+    order.linked_ddt_numbers || "",
+    order.notes || "",
+    ...order.items.map((i) => i.description || ""),
+  ].join(" ");
+
+  for (const ddt of matchedDdts) {
+    const docNum = String(ddt.doc_number || "").trim();
+    const ddtTotal = Number(ddt.total_taxable || 0);
+    if (!docNum || ddtTotal <= 0) continue;
+
+    const escapedNum = docNum.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const citedRegex = new RegExp(`\\bddt[.\\s]*(?:n\\.?|nr\\.?|n°)?\\s*${escapedNum}\\b`, "i");
+    const isExplicitlyCited =
+      citedRegex.test(textBlob) ||
+      extractPureDdtCitations(order.linked_ddt_numbers).includes(docNum);
+
+    if (
+      (isExplicitlyCited || (order.items.length === 1 && matchedDdts.length === 1)) &&
+      Math.abs(orderTotal - ddtTotal) <= 0.1
+    ) {
+      return true;
+    }
+  }
+
+  return false;
 }
 
 export async function syncClientOrdersWithDdts(orders: ClientOrder[]): Promise<{
@@ -666,28 +968,47 @@ export async function syncClientOrdersWithDdts(orders: ClientOrder[]): Promise<{
     }
 
     const candidateDdtItems = matched.flatMap((m) => itemsByDdtId.get(String(m.id)) || []);
-    if (candidateDdtItems.length === 0) {
-      updatedOrders.push(order);
-      continue;
-    }
-
     let anyItemChanged = false;
-    const nextItems = order.items.map((item) => {
-      let matchedQty = 0;
-      for (const ddtItem of candidateDdtItems) {
-        if (doItemDescriptionsMatch(item.description, ddtItem.description)) {
-          matchedQty += ddtItem.quantity > 0 ? ddtItem.quantity : item.quantity;
+    let nextItems = order.items;
+
+    // 1. Match puntuale per singola descrizione articolo
+    const isCumulative = isCumulativeDdtTotalMatch(order, matched);
+    if (candidateDdtItems.length > 0 && !isCumulative) {
+      nextItems = order.items.map((item) => {
+        let matchedQty = 0;
+        for (const ddtItem of candidateDdtItems) {
+          if (doItemDescriptionsMatch(item.description, ddtItem.description)) {
+            matchedQty += ddtItem.quantity > 0 ? ddtItem.quantity : item.quantity;
+          }
         }
-      }
-      if (matchedQty > 0) {
-        const clamped = item.quantity > 0 ? Math.min(item.quantity, matchedQty) : matchedQty;
+        const clamped =
+          matchedQty > 0
+            ? item.quantity > 0
+              ? Math.min(item.quantity, matchedQty)
+              : matchedQty
+            : 0;
         if (clamped > item.delivered_quantity) {
           anyItemChanged = true;
-          return { ...item, delivered_quantity: clamped };
+          return { ...item, delivered_quantity: clamped, delivery_source: "ddt" as const };
         }
-      }
-      return item;
-    });
+        if (item.delivery_source === "ddt" && clamped < item.delivered_quantity) {
+          anyItemChanged = true;
+          return { ...item, delivered_quantity: clamped, delivery_source: "ddt" as const };
+        }
+        return item;
+      });
+    }
+
+    // 2. Match cumulativo a consuntivo (es. WEPA "bidoni e fascette ddt.3239 10/12/26" € 110 == DDT 3239 € 110)
+    if (isCumulative) {
+      nextItems = nextItems.map((item) => {
+        if (item.delivered_quantity < item.quantity) {
+          anyItemChanged = true;
+          return { ...item, delivered_quantity: item.quantity, delivery_source: "ddt" as const };
+        }
+        return item;
+      });
+    }
 
     const nextStatus = computeDynamicOrderStatus(nextItems, order.status);
     if (anyItemChanged || nextStatus !== order.status) {
@@ -695,8 +1016,8 @@ export async function syncClientOrdersWithDdts(orders: ClientOrder[]): Promise<{
         for (let i = 0; i < nextItems.length; i++) {
           if (nextItems[i].delivered_quantity !== order.items[i].delivered_quantity) {
             await db.execute(
-              `UPDATE client_order_items SET delivered_quantity = ? WHERE id = ?`,
-              [nextItems[i].delivered_quantity, nextItems[i].id]
+              `UPDATE client_order_items SET delivered_quantity = ?, delivery_source = ? WHERE id = ?`,
+              [nextItems[i].delivered_quantity, nextItems[i].delivery_source || "ddt", nextItems[i].id]
             );
           }
         }

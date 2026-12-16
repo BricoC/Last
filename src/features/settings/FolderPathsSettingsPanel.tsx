@@ -29,6 +29,12 @@ const FOLDER_FIELDS: FieldSpec[] = [
     placeholder: "Es. C:\\OneDrive\\Last\\offerte",
     isFolder: true,
   },
+  {
+    key: "clientOrdersDir",
+    label: "Cartella PDF Ordini Clienti (OneDrive)",
+    placeholder: "Es. C:\\OneDrive\\Last\\ordini",
+    isFolder: true,
+  },
 ];
 
 export const FolderPathsSettingsPanel: React.FC = () => {

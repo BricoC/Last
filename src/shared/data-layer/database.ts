@@ -714,6 +714,13 @@ const MIGRATIONS: Migration[] = [
       );
     },
   },
+  {
+    version: 53,
+    name: "add_delivery_source_to_client_order_items_v53",
+    up: async (db) => {
+      await db.addColumnIfMissing("client_order_items", "delivery_source", "TEXT DEFAULT ''");
+    },
+  },
 ];
 
 const BUSY_RETRY_DELAYS_MS = [150, 300, 600, 1200, 2000];

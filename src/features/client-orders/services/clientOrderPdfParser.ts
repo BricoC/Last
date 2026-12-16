@@ -49,6 +49,7 @@ Restituisci ESCLUSIVAMENTE un oggetto JSON valido con questa esatta struttura:
       "quantity": 1,
       "unit": "PZ",
       "unitPrice": 0,
+      "discountPct": "string (es. '4' o '10+5', oppure '0' se nessuno sconto)",
       "totalAmount": 0,
       "requestedDeliveryDate": "YYYY-MM-DD o stringa vuota",
       "notes": "string"
@@ -131,6 +132,10 @@ export function normalizeExtractedOrder(raw: any): ExtractedClientOrder {
   const items: ExtractedClientOrderItem[] = rawItems.map((item: any, idx: number) => {
     const quantity = parseLocalizedNumber(item?.quantity);
     const unitPrice = parseLocalizedNumber(item?.unitPrice);
+    const rawDiscount = String(item?.discountPct ?? "")
+      .trim()
+      .replace(/%/g, "")
+      .replace(/,/g, ".");
     const parsedTotal = parseLocalizedNumber(item?.totalAmount);
     const totalAmount = parsedTotal || Number((quantity * unitPrice).toFixed(2));
     return {
@@ -140,6 +145,7 @@ export function normalizeExtractedOrder(raw: any): ExtractedClientOrder {
       quantity: quantity || 0,
       unit: String(item?.unit ?? "").trim() || "PZ",
       unitPrice,
+      discountPct: rawDiscount && rawDiscount !== "0" ? rawDiscount : "0",
       totalAmount,
       requestedDeliveryDate: normalizeIsoDate(item?.requestedDeliveryDate),
       notes: String(item?.notes ?? "").trim(),

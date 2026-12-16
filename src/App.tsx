@@ -38,6 +38,7 @@ const AiAssistantPage = lazy(() => import("@/features/ai-assistant/AiAssistantPa
 const AiAssistantGlobalPopup = lazy(() => import("@/features/ai-assistant/components/AiAssistantGlobalPopup").then((module) => ({ default: module.AiAssistantGlobalPopup })));
 const SupplierPriceListPage = lazy(() => import("@/features/supplier-price-lists/SupplierPriceListPage").then((module) => ({ default: module.SupplierPriceListPage })));
 const DdtBatchExportRunner = lazy(() => import("@/features/ddt-studio/components/DdtBatchExportRunner").then((module) => ({ default: module.DdtBatchExportRunner })));
+const ClientOrderImportRunner = lazy(() => import("@/features/client-orders/components/ClientOrderImportRunner").then((module) => ({ default: module.ClientOrderImportRunner })));
 const IllidanCinematicOverlay = lazy(() => import("@/shared/easter-eggs/IllidanCinematicOverlay").then((module) => ({ default: module.IllidanCinematicOverlay })));
 const EasterEggVaultModal = lazy(() => import("@/shared/easter-eggs/EasterEggVaultModal").then((module) => ({ default: module.EasterEggVaultModal })));
 const MgsCodecOverlay = lazy(() => import("@/shared/easter-eggs/MgsCodecOverlay").then((module) => ({ default: module.MgsCodecOverlay })));
@@ -581,6 +582,10 @@ export function App() {
 
       <Suspense fallback={null}>
         <AiAssistantGlobalPopup isOpen={aiPopupOpen} onClose={() => setAiPopupOpen(false)} />
+      </Suspense>
+
+      <Suspense fallback={null}>
+        <ClientOrderImportRunner />
       </Suspense>
 
       {/* Blocco esplicito se la lettura utenti SQLite fallisce (nessun fallback ad Admin) */}

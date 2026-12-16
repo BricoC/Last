@@ -10,11 +10,18 @@ import {
 import {
   cleanOrderItemDescription,
   computeDynamicOrderStatus,
+  computeOrderItemDiscountPct,
   doItemDescriptionsMatch,
+  extractDdtNumbersFromOrder,
   extractPureDdtCitations,
   extractQuoteCodesFromOrder,
+  isCumulativeDdtTotalMatch,
   isDdtDateCompatibleWithOrder,
 } from "../services/clientOrdersRepository";
+import {
+  classifyOutlookPdfCandidate,
+  parseClientDomainsInput,
+} from "../services/outlookOrdersService";
 
 vi.mock("@/features/ai-assistant/services/geminiAssistantService", () => ({
   AVAILABLE_GEMINI_MODELS: [
@@ -194,10 +201,150 @@ describe("clientOrderPdfParser", () => {
 
     expect(
       doItemDescriptionsMatch(
+        "BRICO DDT 3197 DILUENTE NITRO A.N. 5LT Centro di costo LUC40300 GENERALE PRODUZIONE CV1",
+        "DILUENTE NITRO A.N. 5LT"
+      )
+    ).toBe(true);
+
+    expect(
+      extractDdtNumbersFromOrder({
+        linked_ddt_numbers: "",
+        notes: "",
+        items: [
+          {
+            id: "1",
+            order_id: "o1",
+            line_number: 1,
+            article_code: "",
+            description: "BRICO DDT 3197 DILUENTE NITRO A.N. 5LT",
+            quantity: 4,
+            delivered_quantity: 0,
+            unit: "NR",
+            unit_price: 14.9,
+            total_amount: 59.6,
+            requested_delivery_date: "",
+            notes: "",
+          },
+        ],
+      })
+    ).toEqual(["3197"]);
+
+    expect(
+      doItemDescriptionsMatch(
         "BOMBOLETTE SPRAY RAL 5015 Centro di costo LUC40300",
         "GUANTI IN LATTICE MIS XL"
       )
     ).toBe(false);
+
+    // Tolleranza unità/formati ma rigida sui numeri (caso reale NASTRO CARTA MM50X50MT vs MM.50)
+    expect(
+      doItemDescriptionsMatch(
+        "NASTRO CARTA MM50X50MT",
+        "NASTRO CARTA MM.50"
+      )
+    ).toBe(true);
+
+    // Piccole differenze ortografiche sulle parole (es. SUPERATTAK vs SUPERATTACK, MEMBRANACEIN vs MEMBRANACENJ)
+    expect(doItemDescriptionsMatch("SUPERATTAK 3GR", "SUPERATTACK 3G")).toBe(true);
+    expect(
+      doItemDescriptionsMatch("PISTOLA ARIA A MEMBRANACEIN", "PISTOLA ARIA MEMBRANACENJ")
+    ).toBe(true);
+
+    // Plurali 4 lettere, abbreviazioni e S.N. su DDT (caso reale WEPA ord. 22477050 / DDT 3211)
+    expect(
+      doItemDescriptionsMatch(
+        "Lame di ricambio per CP 30 Modello da 185mm Nome Produttore: Fornitore MATRICOLA: P800 Gruppo Capital: CG-6",
+        "LAMA DI RICAMBIO P800"
+      )
+    ).toBe(true);
+    expect(
+      doItemDescriptionsMatch(
+        "Tronchesi Pneumatiche CP 30 CP 30 185mm n°C9654 Nome Produttore: Fornitore MATRICOLA: CP 30 185mm n°C9654 Gruppo Capital: CG-4",
+        "TRONCHESE PNEUM CP30 S.N.R5964"
+      )
+    ).toBe(true);
+
+    // Abbreviazioni corte, S.N. con trattino e SFERA/SFERICA (caso reale Cartiere Carrara ord. 4500129659 / DDT 3009 & 3204)
+    expect(
+      doItemDescriptionsMatch(
+        "Cerniera metallica universale ricambio p",
+        "CERNIERA METALLIA UNIV"
+      )
+    ).toBe(true);
+    expect(
+      doItemDescriptionsMatch(
+        "Smerigliatrice pneum. diritta rc 7058 700",
+        "SMERIGLIATRICE PNEUM DRITTA RC7058 S.N.: A0052H-2026"
+      )
+    ).toBe(true);
+    expect(
+      doItemDescriptionsMatch(
+        "Fresa forma cilindr.testa sferica 12x25x6",
+        "FRESA FORMA CIL. T.SFERA 12X25X6"
+      )
+    ).toBe(true);
+    expect(
+      doItemDescriptionsMatch(
+        "Fresa gambo d3 cilind. testa sferica",
+        "FRESA GAMBO 3 CIL. T.SFERA"
+      )
+    ).toBe(true);
+
+    // Numeri diversi NON devono mai matchare (viti 5x20 vs 5x30, Beta 10 vs 13, Loctite 638 vs 243)
+    expect(doItemDescriptionsMatch("VITI TRUCIOLARI 5X20", "VITI TRUCIOLARI 5X30")).toBe(false);
+    expect(doItemDescriptionsMatch("CHIAVE BETA 42 10MM", "CHIAVE BETA 42 13MM")).toBe(false);
+    expect(doItemDescriptionsMatch("LOCTITE 638", "LOCTITE 243")).toBe(false);
+
+    // Forme diverse sullo stesso tipo articolo NON devono matchare (es. ogiva punta tonda vs fiamma ogiva)
+    expect(
+      doItemDescriptionsMatch(
+        "Fresa gambo d3 forma ogiva punta tonda",
+        "FRESA GAMBO 3 FORMA FIAMMA  OGIVA"
+      )
+    ).toBe(false);
+    expect(
+      doItemDescriptionsMatch(
+        "Fresa gambo d3 forma ogiva punta tonda",
+        "FRESA GAMBO 3 FORMA CONICA P.TONDA"
+      )
+    ).toBe(false);
+
+    // Ordine cumulativo a consuntivo da DDT (es. WEPA "bidoni e fascette ddt.3239 10/12/26" € 110 == DDT 3239 € 110)
+    expect(
+      isCumulativeDdtTotalMatch(
+        {
+          total_net: 110,
+          linked_ddt_numbers: "3239",
+          notes: "",
+          items: [
+            {
+              id: "1",
+              order_id: "o1",
+              line_number: 1,
+              article_code: "5018",
+              description: "bidoni e fascette ddt.3239 10/12/26",
+              quantity: 1,
+              delivered_quantity: 0,
+              unit: "EA",
+              unit_price: 110,
+              total_amount: 110,
+              requested_delivery_date: "",
+              notes: "",
+            },
+          ],
+        },
+        [
+          {
+            id: "d1",
+            doc_number: "3239",
+            doc_date: "2026-12-10",
+            client_name: "WEPA ITALIA",
+            order_reference: "",
+            total_taxable: 110,
+          },
+        ]
+      )
+    ).toBe(true);
   });
 
   it("distinguishes quote codes (YYYY.NNN) from DDT numbers", () => {
@@ -218,5 +365,85 @@ describe("clientOrderPdfParser", () => {
 
     // Ordine arretrato di fine anno (20/12/2025) consegnato a inizio anno nuovo (15/01/2026)
     expect(isDdtDateCompatibleWithOrder("2026-01-15", "2025-12-20")).toBe(true);
+  });
+
+  it("classifies Outlook PDFs by client domain and smart scan rules", () => {
+    const domains = parseClientDomainsInput("cartierecarrara.com, wepa.eu");
+    expect(domains).toEqual(["cartierecarrara.com", "wepa.eu"]);
+
+    // Vero ordine WEPA (anche se cita DDT nell'oggetto)
+    const wepaOrder = classifyOutlookPdfCandidate({
+      senderEmail: "matteo.nobili@wepa.eu",
+      senderName: "Nobili, Matteo",
+      subject: "22480473 OP BRICO CLASS - ORDINE COME DA DDT N. 3210 del 7/12",
+      filename: "22480473 OP BRICO CLASS.pdf",
+      allowedDomains: domains,
+      useDomainFilter: true,
+      useSmartScan: true,
+    });
+    expect(wepaOrder.classification).toBe("likely_order");
+    expect(wepaOrder.isStrongOrderMatch).toBe(true);
+
+    // Preventivo mandato da un dominio cliente -> filtrato dallo scan intelligente
+    const quotePdf = classifyOutlookPdfCandidate({
+      senderEmail: "bruna.piacentini@cartierecarrara.com",
+      senderName: "Bruna Piacentini",
+      subject: "I: Offerta TERRY",
+      filename: "Preventivo 2026.35 CARTIERE CARRARA.pdf",
+      allowedDomains: domains,
+      useDomainFilter: true,
+      useSmartScan: true,
+    });
+    expect(quotePdf.classification).toBe("filtered_out");
+
+    // Fornitore esterno -> filtrato dal dominio
+    const supplierDdt = classifyOutlookPdfCandidate({
+      senderEmail: "info@bullvit.it",
+      senderName: "BULLVIT s.r.l.",
+      subject: "DOCUMENTO di TRASPORTO N.19579",
+      filename: "26BLV19579.PDF",
+      allowedDomains: domains,
+      useDomainFilter: true,
+      useSmartScan: true,
+    });
+    expect(supplierDdt.classification).toBe("filtered_out");
+  });
+
+  it("computes effective discount percentage from explicit discount or unitPrice vs totalAmount", () => {
+    expect(
+      computeOrderItemDiscountPct({
+        discountPct: "",
+        quantity: 1,
+        unitPrice: 9,
+        totalAmount: 8.64,
+      })
+    ).toBe("4");
+
+    expect(
+      computeOrderItemDiscountPct({
+        discountPct: "0",
+        quantity: 3,
+        unitPrice: 16.8,
+        totalAmount: 48.38,
+      })
+    ).toBe("4");
+
+    expect(
+      computeOrderItemDiscountPct({
+        discountPct: "10+5",
+        quantity: 1,
+        unitPrice: 100,
+        totalAmount: 85.5,
+      })
+    ).toBe("10+5");
+
+    expect(
+      computeOrderItemDiscountPct({
+        discountPct: "",
+        quantity: 1,
+        unitPrice: 9,
+        totalAmount: 9,
+      })
+    ).toBe("0");
   });
 });

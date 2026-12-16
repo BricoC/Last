@@ -1,6 +1,8 @@
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Path, PathBuf};
+use tauri::Manager;
+use tauri_plugin_opener::OpenerExt;
 
 #[derive(Debug, Serialize)]
 pub struct OutlookPdfAttachment {
@@ -83,6 +85,224 @@ fn run_ps_script(script_content: &str, temp_dir: &Path) -> Result<String, String
     Ok(String::from_utf8_lossy(&output.stdout).to_string())
 }
 
+fn resolve_client_orders_pdf_dir(
+    app: &tauri::AppHandle,
+    custom_dir: Option<String>,
+) -> Result<PathBuf, String> {
+    if let Some(dir) = custom_dir {
+        let trimmed = dir.trim();
+        if !trimmed.is_empty() {
+            return Ok(PathBuf::from(trimmed));
+        }
+    }
+    Ok(app
+        .path()
+        .app_data_dir()
+        .map_err(|e| format!("Impossibile risolvere app_data_dir: {e}"))?
+        .join("client_orders_pdfs"))
+}
+
+#[tauri::command]
+pub fn save_client_order_pdf(
+    app: tauri::AppHandle,
+    source_hash: String,
+    filename: String,
+    base64: String,
+    custom_dir: Option<String>,
+) -> Result<String, String> {
+    use base64::{engine::general_purpose, Engine as _};
+
+    let clean_hash: String = source_hash
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
+        .take(32)
+        .collect();
+    if clean_hash.is_empty() {
+        return Err("Hash PDF non valido.".to_string());
+    }
+
+    let base_dir = resolve_client_orders_pdf_dir(&app, custom_dir)?;
+    fs::create_dir_all(&base_dir)
+        .map_err(|e| format!("Impossibile creare cartella PDF ordini: {e}"))?;
+
+    let safe_name: String = filename
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '.' || c == '-' || c == '_' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    let final_name = if safe_name.to_lowercase().ends_with(".pdf") {
+        format!("{clean_hash}_{safe_name}")
+    } else {
+        format!("{clean_hash}_{safe_name}.pdf")
+    };
+
+    let target = base_dir.join(final_name);
+    if !target.exists() {
+        let bytes = general_purpose::STANDARD
+            .decode(base64.trim())
+            .map_err(|e| format!("Errore decodifica base64 PDF: {e}"))?;
+        fs::write(&target, bytes).map_err(|e| format!("Errore salvataggio PDF ordine: {e}"))?;
+    }
+
+    Ok(target.to_string_lossy().to_string())
+}
+
+#[tauri::command]
+pub fn open_client_order_pdf(
+    app: tauri::AppHandle,
+    source_hash: String,
+    custom_dir: Option<String>,
+) -> Result<(), String> {
+    let clean_hash: String = source_hash
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
+        .take(32)
+        .collect();
+    if clean_hash.is_empty() {
+        return Err("PDF originale non disponibile per questo ordine.".to_string());
+    }
+
+    let base_dir = resolve_client_orders_pdf_dir(&app, custom_dir)?;
+
+    if !base_dir.exists() {
+        return Err(
+            "Nessun PDF archiviato trovato. Reimporta l'ordine per salvarne una copia.".to_string(),
+        );
+    }
+
+    let prefix = format!("{clean_hash}_");
+    let found = fs::read_dir(&base_dir)
+        .map_err(|e| format!("Errore lettura cartella PDF: {e}"))?
+        .filter_map(|e| e.ok())
+        .map(|e| e.path())
+        .find(|p| {
+            p.file_name()
+                .and_then(|n| n.to_str())
+                .map(|n| n.starts_with(&prefix))
+                .unwrap_or(false)
+        });
+
+    let pdf_path = found.ok_or_else(|| {
+        "PDF originale non trovato in archivio (ordine importato prima dell'attivazione dell'archivio PDF).".to_string()
+    })?;
+
+    app.opener()
+        .open_path(pdf_path.to_string_lossy().to_string(), None::<&str>)
+        .map_err(|e| format!("Impossibile aprire il PDF: {e}"))
+}
+
+#[tauri::command]
+pub fn read_client_order_pdf_base64(
+    app: tauri::AppHandle,
+    source_hash: String,
+    custom_dir: Option<String>,
+) -> Result<String, String> {
+    use base64::{engine::general_purpose, Engine as _};
+
+    let clean_hash: String = source_hash
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
+        .take(32)
+        .collect();
+    if clean_hash.is_empty() {
+        return Err("PDF originale non disponibile per questo ordine.".to_string());
+    }
+
+    let base_dir = resolve_client_orders_pdf_dir(&app, custom_dir)?;
+    if !base_dir.exists() {
+        return Err(
+            "Nessun PDF archiviato trovato. Reimporta l'ordine per salvarne una copia.".to_string(),
+        );
+    }
+
+    let prefix = format!("{clean_hash}_");
+    let found = fs::read_dir(&base_dir)
+        .map_err(|e| format!("Errore lettura cartella PDF: {e}"))?
+        .filter_map(|e| e.ok())
+        .map(|e| e.path())
+        .find(|p| {
+            p.file_name()
+                .and_then(|n| n.to_str())
+                .map(|n| n.starts_with(&prefix))
+                .unwrap_or(false)
+        });
+
+    let pdf_path = found.ok_or_else(|| {
+        "PDF originale non trovato in archivio (ordine importato prima dell'attivazione dell'archivio PDF).".to_string()
+    })?;
+
+    let bytes = fs::read(&pdf_path).map_err(|e| format!("Errore lettura PDF: {e}"))?;
+    Ok(general_purpose::STANDARD.encode(bytes))
+}
+
+#[cfg(target_os = "windows")]
+#[link(name = "user32")]
+extern "system" {
+    fn GetAsyncKeyState(v_key: i32) -> i16;
+}
+
+#[tauri::command]
+pub fn is_escape_pressed_in_focused_window(window: tauri::WebviewWindow) -> bool {
+    #[cfg(target_os = "windows")]
+    {
+        if !window.is_focused().unwrap_or(false) {
+            return false;
+        }
+        const VK_ESCAPE: i32 = 0x1B;
+        let state = unsafe { GetAsyncKeyState(VK_ESCAPE) };
+        (state as u16 & 0x8000) != 0
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = window;
+        false
+    }
+}
+
+#[tauri::command]
+pub fn delete_client_order_pdf(
+    app: tauri::AppHandle,
+    source_hash: String,
+    custom_dir: Option<String>,
+) -> Result<bool, String> {
+    let clean_hash: String = source_hash
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
+        .take(32)
+        .collect();
+    if clean_hash.is_empty() {
+        return Ok(false);
+    }
+
+    let base_dir = resolve_client_orders_pdf_dir(&app, custom_dir)?;
+    if !base_dir.exists() {
+        return Ok(false);
+    }
+
+    let prefix = format!("{clean_hash}_");
+    let mut deleted = false;
+    if let Ok(entries) = fs::read_dir(&base_dir) {
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let matches = path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .map(|n| n.starts_with(&prefix))
+                .unwrap_or(false);
+            if matches && fs::remove_file(&path).is_ok() {
+                deleted = true;
+            }
+        }
+    }
+
+    Ok(deleted)
+}
+
 #[tauri::command]
 pub fn scan_outlook_order_pdfs(
     days_back: u32,
@@ -92,7 +312,7 @@ pub fn scan_outlook_order_pdfs(
     {
         use base64::{engine::general_purpose, Engine as _};
 
-        let clamped_days = days_back.clamp(1, 90);
+        let clamped_days = days_back.clamp(1, 150);
         let unique_name = format!(
             "last_outlook_scan_{}_{}",
             std::process::id(),
@@ -165,7 +385,7 @@ $items.Sort("[ReceivedTime]", $true)
 
 $results = @()
 $idx = 0
-$maxEmails = 400
+$maxEmails = 1000
 $scanned = 0
 
 foreach ($mail in $items) {{

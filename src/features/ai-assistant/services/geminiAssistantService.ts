@@ -121,10 +121,11 @@ export async function callGeminiApi(
   model: string,
   body: Record<string, unknown>
 ): Promise<any> {
-  const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
-  const MAX_RETRIES = 2;
+  const MAX_RETRIES = 4;
+  let activeModel = model;
 
   for (let attempt = 0; attempt <= MAX_RETRIES; attempt++) {
+    const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(activeModel)}:generateContent?key=${encodeURIComponent(apiKey)}`;
     const res = await fetch(url, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -143,8 +144,32 @@ export async function callGeminiApi(
       // ignore parse error
     }
 
+    if (res.status === 429 && attempt < MAX_RETRIES) {
+      // Se un modello Free Tier ha raggiunto il limite al minuto, ruota subito sull'altro modello Free Tier prima di aspettare
+      if (attempt === 0 && activeModel === "gemini-3.5-flash-lite") {
+        activeModel = "gemini-3.5-flash";
+        await new Promise((r) => setTimeout(r, 400));
+        continue;
+      }
+      if (attempt === 0 && activeModel === "gemini-3.5-flash") {
+        activeModel = "gemini-3.5-flash-lite";
+        await new Promise((r) => setTimeout(r, 400));
+        continue;
+      }
+      const retryMatch = detail.match(/retry in\s+([\d.]+)s/i);
+      const waitSec = retryMatch ? Math.min(45, Math.ceil(Number(retryMatch[1])) + 1) : 15;
+      await new Promise((r) => setTimeout(r, waitSec * 1000));
+      continue;
+    }
+
     if ((res.status === 502 || res.status === 503 || res.status === 504) && attempt < MAX_RETRIES) {
-      await new Promise((r) => setTimeout(r, 800 * (attempt + 1)));
+      if (res.status === 503) {
+        activeModel =
+          activeModel === "gemini-3.5-flash-lite"
+            ? "gemini-3.5-flash"
+            : "gemini-3.5-flash-lite";
+      }
+      await new Promise((r) => setTimeout(r, 1200 * (attempt + 1)));
       continue;
     }
 

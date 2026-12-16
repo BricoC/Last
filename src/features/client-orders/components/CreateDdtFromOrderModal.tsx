@@ -2,7 +2,10 @@ import React, { useEffect, useMemo, useState } from "react";
 import { X, FilePlus2, MapPin, Building2, CheckSquare, Search } from "lucide-react";
 import { useEscClose } from "@/shared/hooks/useEscClose";
 import type { ClientOrder } from "../types/clientOrder";
-import { cleanOrderItemDescription } from "../services/clientOrdersRepository";
+import {
+  cleanOrderItemDescription,
+  computeOrderItemDiscountPct,
+} from "../services/clientOrdersRepository";
 import { ClientRepository } from "@/features/clients/services/clientRepository";
 import type { Client } from "@/features/clients/models/client";
 import { rankClientsBySearch } from "@/features/clients/utils/clientSearchUtils";
@@ -222,7 +225,12 @@ export const CreateDdtFromOrderModal: React.FC<CreateDdtFromOrderModalProps> = (
           unit: it.unit || "PZ",
           quantity: String(qty),
           unitPrice: Number(it.unit_price || 0),
-          discountPct: "0",
+          discountPct: computeOrderItemDiscountPct({
+            discountPct: it.discount_pct,
+            quantity: it.quantity,
+            unitPrice: it.unit_price,
+            totalAmount: it.total_amount,
+          }),
         };
       }),
     });
@@ -381,6 +389,15 @@ export const CreateDdtFromOrderModal: React.FC<CreateDdtFromOrderModalProps> = (
                     </div>
                     <span className="shrink-0 font-semibold tabular-nums text-[var(--muted-foreground)]">
                       {item.quantity} {item.unit} — € {item.unit_price.toFixed(2)}
+                      {(() => {
+                        const sc = computeOrderItemDiscountPct({
+                          discountPct: item.discount_pct,
+                          quantity: item.quantity,
+                          unitPrice: item.unit_price,
+                          totalAmount: item.total_amount,
+                        });
+                        return sc !== "0" ? ` (-${sc}%)` : "";
+                      })()}
                     </span>
                   </label>
                 );

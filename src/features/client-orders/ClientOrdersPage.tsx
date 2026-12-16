@@ -15,7 +15,10 @@ import {
   Clock,
   AlertCircle,
   Link2,
+  X,
+  StickyNote,
 } from "lucide-react";
+import { useEscClose } from "@/shared/hooks/useEscClose";
 import type {
   ClientOrder,
   ClientOrderItem,
@@ -29,6 +32,7 @@ import {
   listClientOrders,
   softDeleteClientOrder,
   syncClientOrdersWithDdts,
+  updateClientOrderInternalNotes,
   updateClientOrderItemDelivery,
   updateClientOrderStatus,
 } from "./services/clientOrdersRepository";
@@ -36,10 +40,12 @@ import {
   exportClientOrdersReportExcel,
   exportClientOrdersReportPdf,
 } from "./services/clientOrderReportService";
+import { deleteClientOrderPdfCopy } from "./services/outlookOrdersService";
 import { PdfImportModal } from "./components/PdfImportModal";
 import { OutlookImportModal } from "./components/OutlookImportModal";
 import { CreateDdtFromOrderModal } from "./components/CreateDdtFromOrderModal";
 import { QuoteQuickViewModal } from "./components/QuoteQuickViewModal";
+import { PdfPreviewModal } from "./components/PdfPreviewModal";
 import { DDTQuickViewModal } from "@/features/ddt-studio/components/DDTQuickViewModal";
 
 interface ClientOrdersPageProps {
@@ -133,17 +139,30 @@ export const ClientOrdersPage: React.FC<ClientOrdersPageProps> = () => {
   const [exporting, setExporting] = useState<"pdf" | "excel" | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [undoItemState, setUndoItemState] = useState<{
+    orderId: string;
+    itemId: string;
+    prevDeliveredQty: number;
+    description: string;
+  } | null>(null);
 
   const [isImportOpen, setIsImportOpen] = useState(false);
   const [isOutlookOpen, setIsOutlookOpen] = useState(false);
   const [quickViewDdtId, setQuickViewDdtId] = useState<string | null>(null);
   const [quickViewQuoteId, setQuickViewQuoteId] = useState<string | null>(null);
   const [createDdtOrder, setCreateDdtOrder] = useState<ClientOrder | null>(null);
+  const [previewPdfOrder, setPreviewPdfOrder] = useState<ClientOrder | null>(null);
+  const [notesModalOrder, setNotesModalOrder] = useState<ClientOrder | null>(null);
+  const [notesDraft, setNotesDraft] = useState("");
+  const [savingNotes, setSavingNotes] = useState(false);
+
+  useEscClose(Boolean(notesModalOrder) && !savingNotes, () => setNotesModalOrder(null));
 
   const [search, setSearch] = useState("");
   const [viewTab, setViewTab] = useState<"active" | "archive">("active");
   const [clientFilter, setClientFilter] = useState<string>("all");
   const [expandedId, setExpandedId] = useState<string | null>(null);
+  const [frozenItemOrder, setFrozenItemOrder] = useState<string[]>([]);
 
   const loadData = useCallback(async () => {
     setLoading(true);
@@ -163,6 +182,11 @@ export const ClientOrdersPage: React.FC<ClientOrdersPageProps> = () => {
 
   useEffect(() => {
     void loadData();
+    const onUpdated = () => {
+      void loadData();
+    };
+    window.addEventListener("last:client-orders-updated", onUpdated);
+    return () => window.removeEventListener("last:client-orders-updated", onUpdated);
   }, [loadData]);
 
   const uniqueClients = useMemo(() => {
@@ -179,6 +203,25 @@ export const ClientOrdersPage: React.FC<ClientOrdersPageProps> = () => {
   );
   const hasSearch = searchTokens.length > 0;
 
+  const matchesFilter = useMemo(() => {
+    return (o: ClientOrder) => {
+      if (clientFilter !== "all" && o.client_name !== clientFilter) return false;
+      if (searchTokens.length === 0) return true;
+      const haystack = [
+        o.client_name,
+        o.destination_name,
+        o.order_number,
+        o.customer_ref,
+        o.notes,
+        o.internal_notes,
+        ...o.items.map((i) => `${i.article_code} ${i.description}`),
+      ]
+        .join(" ")
+        .toLowerCase();
+      return searchTokens.every((tok) => haystack.includes(tok));
+    };
+  }, [clientFilter, searchTokens]);
+
   const filteredOrders = useMemo(() => {
     const statusPriority: Record<ClientOrderStatus, number> = {
       da_consegnare: 1,
@@ -189,23 +232,13 @@ export const ClientOrdersPage: React.FC<ClientOrdersPageProps> = () => {
 
     return orders
       .filter((o) => {
+        if (!matchesFilter(o)) return false;
+        // Con ricerca attiva cerca in entrambe le finestre (da consegnare e completati)
+        if (hasSearch) return true;
         const isArchive = o.status === "consegnato" || o.status === "annullato";
         if (viewTab === "active" && isArchive) return false;
         if (viewTab === "archive" && !isArchive) return false;
-        if (clientFilter !== "all" && o.client_name !== clientFilter) return false;
-        if (searchTokens.length === 0) return true;
-
-        const haystack = [
-          o.client_name,
-          o.destination_name,
-          o.order_number,
-          o.customer_ref,
-          o.notes,
-          ...o.items.map((i) => `${i.article_code} ${i.description}`),
-        ]
-          .join(" ")
-          .toLowerCase();
-        return searchTokens.every((tok) => haystack.includes(tok));
+        return true;
       })
       .sort((a, b) => {
         const pDiff = statusPriority[a.status] - statusPriority[b.status];
@@ -215,20 +248,35 @@ export const ClientOrdersPage: React.FC<ClientOrdersPageProps> = () => {
         if (dateA !== dateB) return dateB.localeCompare(dateA);
         return (b.order_number || "").localeCompare(a.order_number || "");
       });
-  }, [orders, viewTab, clientFilter, searchTokens]);
+  }, [orders, viewTab, hasSearch, matchesFilter]);
 
   const counts = useMemo(() => {
     let active = 0;
     let archive = 0;
     for (const o of orders) {
+      if (!matchesFilter(o)) continue;
       if (o.status === "consegnato" || o.status === "annullato") archive++;
       else active++;
     }
     return { active, archive };
-  }, [orders]);
+  }, [orders, matchesFilter]);
 
-  const toggleExpand = (id: string) => {
-    setExpandedId((prev) => (prev === id ? null : id));
+  const toggleExpand = (order: ClientOrder) => {
+    if (expandedId === order.id) {
+      setExpandedId(null);
+      setFrozenItemOrder([]);
+      return;
+    }
+    const sortedIds = [...order.items]
+      .sort((a, b) => {
+        const delA = isItemFullyDelivered(a) ? 2 : a.delivered_quantity > 0 ? 1 : 0;
+        const delB = isItemFullyDelivered(b) ? 2 : b.delivered_quantity > 0 ? 1 : 0;
+        if (delA !== delB) return delA - delB;
+        return a.line_number - b.line_number;
+      })
+      .map((i) => i.id);
+    setExpandedId(order.id);
+    setFrozenItemOrder(sortedIds);
   };
 
   const handleStatusChange = async (
@@ -259,12 +307,15 @@ export const ClientOrdersPage: React.FC<ClientOrdersPageProps> = () => {
     item: ClientOrderItem,
     checked: boolean
   ) => {
+    const prevQty = Number(item.delivered_quantity || 0);
     const nextQty = checked ? Number(item.quantity || 1) : 0;
+    const nextSource = checked ? ("manual" as const) : ("" as const);
     try {
       const nextStatus = await updateClientOrderItemDelivery(
         order.id,
         item.id,
-        nextQty
+        nextQty,
+        "manual"
       );
       setOrders((prev) =>
         prev.map((o) => {
@@ -273,11 +324,48 @@ export const ClientOrdersPage: React.FC<ClientOrdersPageProps> = () => {
             ...o,
             status: nextStatus,
             items: o.items.map((it) =>
-              it.id === item.id ? { ...it, delivered_quantity: nextQty } : it
+              it.id === item.id
+                ? { ...it, delivered_quantity: nextQty, delivery_source: nextSource }
+                : it
             ),
           };
         })
       );
+      setUndoItemState({
+        orderId: order.id,
+        itemId: item.id,
+        prevDeliveredQty: prevQty,
+        description: item.description,
+      });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const handleUndoItemToggle = async () => {
+    if (!undoItemState) return;
+    const { orderId, itemId, prevDeliveredQty } = undoItemState;
+    try {
+      const nextStatus = await updateClientOrderItemDelivery(
+        orderId,
+        itemId,
+        prevDeliveredQty
+      );
+      setOrders((prev) =>
+        prev.map((o) => {
+          if (o.id !== orderId) return o;
+          return {
+            ...o,
+            status: nextStatus,
+            items: o.items.map((it) =>
+              it.id === itemId
+                ? { ...it, delivered_quantity: prevDeliveredQty }
+                : it
+            ),
+          };
+        })
+      );
+      setUndoItemState(null);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     }
@@ -286,6 +374,12 @@ export const ClientOrdersPage: React.FC<ClientOrdersPageProps> = () => {
   const handleDelete = async (order: ClientOrder) => {
     try {
       await softDeleteClientOrder(order.id);
+      const remainingSameHash = orders.some(
+        (o) => o.id !== order.id && o.source_hash && o.source_hash === order.source_hash
+      );
+      if (order.source_hash && !remainingSameHash) {
+        await deleteClientOrderPdfCopy(order.source_hash);
+      }
       setOrders((prev) => prev.filter((o) => o.id !== order.id));
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
@@ -416,8 +510,19 @@ export const ClientOrdersPage: React.FC<ClientOrdersPageProps> = () => {
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder="Cerca ordine, cliente, articolo…"
-              className="w-full rounded-lg border border-[var(--border)] bg-[var(--background)] pl-8 pr-3 py-1.5 text-xs focus:outline-none focus:border-violet-500"
+              className="w-full rounded-lg border border-[var(--border)] bg-[var(--background)] pl-8 pr-8 py-1.5 text-xs focus:outline-none focus:border-violet-500"
             />
+            {search.length > 0 && (
+              <button
+                type="button"
+                onClick={() => setSearch("")}
+                title="Cancella ricerca"
+                aria-label="Cancella ricerca"
+                className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-0.5 text-[var(--muted-foreground)] hover:bg-[var(--accent)] hover:text-[var(--foreground)] cursor-pointer"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            )}
           </div>
         </div>
 
@@ -445,12 +550,36 @@ export const ClientOrdersPage: React.FC<ClientOrdersPageProps> = () => {
             }`}
           >
             <Archive className="h-3.5 w-3.5" />
-            Archivio (Completati / Annullati): {counts.archive}
+            Archivio (Completati): {counts.archive}
           </button>
         </div>
       </div>
 
       {/* Messaggi */}
+      {undoItemState && (
+        <div className="mx-5 mt-3 flex items-center justify-between rounded-lg border border-sky-500/30 bg-sky-500/10 px-3.5 py-2 text-xs text-sky-200">
+          <span className="truncate mr-3">
+            Aggiornato stato articolo: <strong>{undoItemState.description}</strong>
+          </span>
+          <div className="flex items-center gap-3 shrink-0">
+            <button
+              type="button"
+              onClick={() => void handleUndoItemToggle()}
+              className="rounded border border-sky-400/50 bg-sky-500/20 px-2.5 py-0.5 font-semibold text-sky-100 hover:bg-sky-500/30 cursor-pointer"
+            >
+              Annulla
+            </button>
+            <button
+              type="button"
+              onClick={() => setUndoItemState(null)}
+              className="text-sky-300 hover:underline cursor-pointer"
+            >
+              Chiudi
+            </button>
+          </div>
+        </div>
+      )}
+
       {notice && (
         <div className="mx-5 mt-3 flex items-center justify-between rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-3.5 py-2 text-xs text-emerald-300">
           <span>{notice}</span>
@@ -479,12 +608,12 @@ export const ClientOrdersPage: React.FC<ClientOrdersPageProps> = () => {
             <p className="text-sm font-semibold">
               {viewTab === "active"
                 ? "Nessun ordine da consegnare"
-                : "Nessun ordine completato o annullato"}
+                : "Nessun ordine completato"}
             </p>
             <p className="mt-1 max-w-md text-xs text-[var(--muted-foreground)]">
               {viewTab === "active"
                 ? 'Clicca su "Importa PDF Ordini" per caricare nuovi ordini dei clienti.'
-                : "Gli ordini completati o annullati appariranno automaticamente qui."}
+                : "Gli ordini completati appariranno automaticamente qui."}
             </p>
           </div>
         ) : (
@@ -510,7 +639,7 @@ export const ClientOrdersPage: React.FC<ClientOrdersPageProps> = () => {
                 <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
                   <div
                     className="flex items-center gap-2.5 min-w-0 flex-1 cursor-pointer"
-                    onClick={() => toggleExpand(order.id)}
+                    onClick={() => toggleExpand(order)}
                   >
                     {isExpanded ? (
                       <ChevronDown className="h-4 w-4 shrink-0 text-[var(--muted-foreground)]" />
@@ -523,11 +652,11 @@ export const ClientOrdersPage: React.FC<ClientOrdersPageProps> = () => {
                         <span className="text-xs font-bold truncate">
                           {order.client_name}
                         </span>
-                        <span className="rounded bg-[var(--background)] px-2 py-0.5 font-mono text-[11px] font-semibold border border-[var(--border)]">
+                        <span className="rounded-md bg-violet-500/20 px-2.5 py-0.5 font-mono text-xs font-bold text-violet-200 border border-violet-400/50">
                           Ord. {order.order_number}
                         </span>
                         {order.customer_ref && (
-                          <span className="text-[11px] text-[var(--muted-foreground)]">
+                          <span className="rounded-md bg-sky-500/15 px-2 py-0.5 font-mono text-[11px] font-semibold text-sky-200 border border-sky-400/40">
                             Rif: {order.customer_ref}
                           </span>
                         )}
@@ -632,6 +761,18 @@ export const ClientOrdersPage: React.FC<ClientOrdersPageProps> = () => {
                       </div>
                     )}
 
+                    {order.source_hash && (
+                      <button
+                        type="button"
+                        onClick={() => setPreviewPdfOrder(order)}
+                        className="flex items-center gap-1 rounded-md border border-[var(--border)] bg-[var(--background)] px-2.5 py-1 text-[11px] font-medium hover:bg-[var(--accent)] cursor-pointer"
+                        title="Anteprima PDF dell'ordine dentro Last"
+                      >
+                        <FileText className="h-3.5 w-3.5 text-sky-400" />
+                        Vedi PDF
+                      </button>
+                    )}
+
                     <button
                       type="button"
                       onClick={() => setCreateDdtOrder(order)}
@@ -683,6 +824,27 @@ export const ClientOrdersPage: React.FC<ClientOrdersPageProps> = () => {
 
                     <button
                       type="button"
+                      onClick={() => {
+                        setNotesModalOrder(order);
+                        setNotesDraft(order.internal_notes || "");
+                      }}
+                      className={`flex items-center gap-1 rounded-md border px-2 py-1 text-[11px] font-medium cursor-pointer ${
+                        order.internal_notes?.trim()
+                          ? "border-amber-400/50 bg-amber-500/20 text-amber-200 hover:bg-amber-500/30"
+                          : "border-[var(--border)] bg-[var(--background)] text-[var(--muted-foreground)] hover:bg-[var(--accent)] hover:text-[var(--foreground)]"
+                      }`}
+                      title={
+                        order.internal_notes?.trim()
+                          ? order.internal_notes
+                          : "Aggiungi note interne (salvate in locale)"
+                      }
+                    >
+                      <StickyNote className="h-3.5 w-3.5" />
+                      Note
+                    </button>
+
+                    <button
+                      type="button"
                       onClick={() => void handleDelete(order)}
                       className="rounded p-1.5 text-[var(--muted-foreground)] hover:bg-red-500/10 hover:text-red-400 cursor-pointer"
                       title="Elimina ordine"
@@ -722,6 +884,11 @@ export const ClientOrdersPage: React.FC<ClientOrdersPageProps> = () => {
                                 const matchB = searchTokens.every((t) => textB.includes(t)) ? 0 : 1;
                                 if (matchA !== matchB) return matchA - matchB;
                               }
+                              if (expandedId === order.id && frozenItemOrder.length > 0) {
+                                const idxA = frozenItemOrder.indexOf(a.id);
+                                const idxB = frozenItemOrder.indexOf(b.id);
+                                if (idxA !== -1 && idxB !== -1) return idxA - idxB;
+                              }
                               const delA = isItemFullyDelivered(a) ? 2 : a.delivered_quantity > 0 ? 1 : 0;
                               const delB = isItemFullyDelivered(b) ? 2 : b.delivered_quantity > 0 ? 1 : 0;
                               if (delA !== delB) return delA - delB;
@@ -732,33 +899,30 @@ export const ClientOrdersPage: React.FC<ClientOrdersPageProps> = () => {
                             const isSearchMatch =
                               hasSearch && searchTokens.every((t) => itemText.includes(t));
                             const delivered = isItemFullyDelivered(item);
+                            const isManualDelivered =
+                              delivered && item.delivery_source === "manual";
+                            const isDdtDeliveredLocked =
+                              delivered && item.delivery_source !== "manual";
                             const partial =
                               !delivered && item.delivered_quantity > 0;
                             return (
                               <tr
                                 key={item.id}
-                                onClick={() =>
-                                  void handleToggleItemDelivered(
-                                    order,
-                                    item,
-                                    !delivered
-                                  )
-                                }
-                                className={`border-b border-[var(--border)]/40 last:border-b-0 cursor-pointer transition-colors ${
+                                className={`border-b border-[var(--border)]/40 last:border-b-0 transition-colors ${
                                   isSearchMatch
                                     ? "bg-violet-500/15"
+                                    : isManualDelivered
+                                    ? "bg-violet-500/15 text-violet-200"
                                     : delivered
                                     ? "bg-emerald-500/5 text-[var(--muted-foreground)]"
                                     : "hover:bg-[var(--accent)]/40"
                                 }`}
                               >
-                                <td
-                                  className="py-1.5 pr-2 text-center"
-                                  onClick={(e) => e.stopPropagation()}
-                                >
+                                <td className="py-1.5 pr-2 text-center">
                                   <input
                                     type="checkbox"
                                     checked={delivered}
+                                    disabled={isDdtDeliveredLocked}
                                     onChange={(e) =>
                                       void handleToggleItemDelivered(
                                         order,
@@ -766,7 +930,20 @@ export const ClientOrdersPage: React.FC<ClientOrdersPageProps> = () => {
                                         e.target.checked
                                       )
                                     }
-                                    className="h-4 w-4 rounded accent-emerald-500 cursor-pointer"
+                                    className={`h-4 w-4 rounded ${
+                                      isDdtDeliveredLocked
+                                        ? "cursor-not-allowed opacity-60 accent-emerald-500"
+                                        : isManualDelivered
+                                        ? "cursor-pointer accent-violet-500"
+                                        : "cursor-pointer accent-emerald-500"
+                                    }`}
+                                    title={
+                                      isDdtDeliveredLocked
+                                        ? "Consegnato tramite DDT (non modificabile manualmente)"
+                                        : isManualDelivered
+                                        ? "Consegnato manualmente (clicca per annullare)"
+                                        : "Segna come consegnato manualmente"
+                                    }
                                     aria-label={`Segna ${item.description} come consegnato`}
                                   />
                                 </td>
@@ -781,7 +958,11 @@ export const ClientOrdersPage: React.FC<ClientOrdersPageProps> = () => {
                                   {item.description}
                                 </td>
                                 <td className="py-1.5 pr-2">
-                                  {delivered ? (
+                                  {isManualDelivered ? (
+                                    <span className="inline-flex items-center gap-1 rounded border border-violet-500/40 bg-violet-500/20 px-1.5 py-0.5 text-[10px] font-semibold text-violet-300">
+                                      Consegnato (Manuale)
+                                    </span>
+                                  ) : delivered ? (
                                     <span className="inline-flex items-center gap-1 rounded border border-emerald-500/30 bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-300">
                                       Consegnato
                                     </span>
@@ -806,6 +987,11 @@ export const ClientOrdersPage: React.FC<ClientOrdersPageProps> = () => {
                                   {item.unit_price
                                     ? `€ ${item.unit_price.toFixed(2)}`
                                     : "—"}
+                                  {item.discount_pct && item.discount_pct !== "0" && (
+                                    <span className="ml-1 rounded bg-amber-500/15 px-1 py-0.5 text-[10px] font-semibold text-amber-300">
+                                      -{item.discount_pct}%
+                                    </span>
+                                  )}
                                 </td>
                                 <td className="py-1.5 text-right font-medium tabular-nums">
                                   {item.total_amount
@@ -836,11 +1022,8 @@ export const ClientOrdersPage: React.FC<ClientOrdersPageProps> = () => {
         onClose={() => setIsImportOpen(false)}
         onImported={(count) => {
           setNotice(
-            `Importat${count === 1 ? "o" : "i"} ${count} ordin${
-              count === 1 ? "e" : "i"
-            } da PDF con successo.`
+            `Avviata analisi in background di ${count} PDF. Puoi continuare a usare Last liberamente.`
           );
-          void loadData();
         }}
       />
 
@@ -869,6 +1052,92 @@ export const ClientOrdersPage: React.FC<ClientOrdersPageProps> = () => {
         onClose={() => setQuickViewQuoteId(null)}
         quoteId={quickViewQuoteId}
       />
+
+      <PdfPreviewModal
+        order={previewPdfOrder}
+        onClose={() => setPreviewPdfOrder(null)}
+      />
+
+      {notesModalOrder && (
+        <div
+          className="fixed inset-0 z-[140] flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm"
+          onClick={() => {
+            if (!savingNotes) setNotesModalOrder(null);
+          }}
+        >
+          <div
+            className="w-full max-w-lg rounded-xl border border-[var(--border)] bg-[var(--card)] text-[var(--foreground)] shadow-2xl overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b border-[var(--border)] px-5 py-3.5">
+              <div className="flex items-center gap-2 min-w-0">
+                <StickyNote className="h-4 w-4 text-amber-400 shrink-0" />
+                <div className="min-w-0">
+                  <h3 className="text-sm font-bold truncate">
+                    Note interne — Ord. {notesModalOrder.order_number}
+                  </h3>
+                  <p className="text-[11px] text-[var(--muted-foreground)] truncate">
+                    {notesModalOrder.client_name} (salvate in locale)
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setNotesModalOrder(null)}
+                disabled={savingNotes}
+                className="rounded-md p-1 text-[var(--muted-foreground)] hover:bg-[var(--accent)] hover:text-[var(--foreground)] cursor-pointer"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="p-5">
+              <textarea
+                autoFocus
+                rows={5}
+                value={notesDraft}
+                onChange={(e) => setNotesDraft(e.target.value)}
+                placeholder="Scrivi una nota per questo ordine..."
+                className="w-full rounded-lg border border-[var(--border)] bg-[var(--background)] p-3 text-xs leading-relaxed focus:outline-none focus:border-amber-400 resize-y"
+              />
+            </div>
+
+            <div className="flex items-center justify-end gap-2 border-t border-[var(--border)] px-5 py-3">
+              <button
+                type="button"
+                onClick={() => setNotesModalOrder(null)}
+                disabled={savingNotes}
+                className="rounded-lg border border-[var(--border)] px-3.5 py-1.5 text-xs hover:bg-[var(--accent)] cursor-pointer"
+              >
+                Annulla
+              </button>
+              <button
+                type="button"
+                disabled={savingNotes}
+                onClick={async () => {
+                  const target = notesModalOrder;
+                  const trimmed = notesDraft.trim();
+                  setSavingNotes(true);
+                  try {
+                    await updateClientOrderInternalNotes(target.id, trimmed);
+                    setOrders((prev) =>
+                      prev.map((o) =>
+                        o.id === target.id ? { ...o, internal_notes: trimmed } : o
+                      )
+                    );
+                    setNotesModalOrder(null);
+                  } finally {
+                    setSavingNotes(false);
+                  }
+                }}
+                className="rounded-lg bg-amber-500 px-4 py-1.5 text-xs font-semibold text-slate-950 hover:bg-amber-400 disabled:opacity-40 cursor-pointer"
+              >
+                {savingNotes ? "Salvataggio..." : "Salva"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

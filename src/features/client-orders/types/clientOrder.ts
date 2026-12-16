@@ -10,9 +10,11 @@ export interface ClientOrderItem {
   delivered_quantity: number;
   unit: string;
   unit_price: number;
+  discount_pct?: string;
   total_amount: number;
   requested_delivery_date: string;
   notes: string;
+  delivery_source?: "ddt" | "manual" | "";
 }
 
 export interface ClientOrder {
@@ -28,6 +30,7 @@ export interface ClientOrder {
   currency: string;
   payment_terms: string;
   notes: string;
+  internal_notes?: string;
   source_filename: string;
   source_hash: string;
   status: ClientOrderStatus;
@@ -46,6 +49,7 @@ export interface ExtractedClientOrderItem {
   quantity: number;
   unit: string;
   unitPrice: number;
+  discountPct?: string;
   totalAmount: number;
   requestedDeliveryDate: string;
   notes: string;
@@ -74,6 +78,7 @@ export interface MatchedDdtInfo {
   doc_date: string;
   client_name: string;
   order_reference: string;
+  total_taxable?: number;
 }
 
 export interface MatchedQuoteInfo {

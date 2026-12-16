@@ -10,21 +10,23 @@ import {
   Sparkles,
   Tag,
   SlidersHorizontal,
+  Filter,
+  ShieldCheck,
 } from "lucide-react";
 import { useEscClose } from "@/shared/hooks/useEscClose";
 import {
-  applyOutlookCategory,
+  classifyOutlookPdfCandidate,
   computeBase64Hash,
   getIgnoredOutlookKeys,
+  getSavedClientDomains,
+  parseClientDomainsInput,
+  saveClientDomains,
   scanOutlookOrderPdfs,
   setOutlookKeyIgnored,
   type OutlookPdfAttachment,
 } from "../services/outlookOrdersService";
-import { extractClientOrderFromPdfBase64 } from "../services/clientOrderPdfParser";
-import {
-  findDuplicateClientOrder,
-  saveClientOrderFromExtraction,
-} from "../services/clientOrdersRepository";
+import { findDuplicateClientOrder } from "../services/clientOrdersRepository";
+import { useClientOrderImportStore } from "../stores/useClientOrderImportStore";
 
 interface OutlookImportModalProps {
   isOpen: boolean;
@@ -32,13 +34,16 @@ interface OutlookImportModalProps {
   onImported: (summaryText: string) => void;
 }
 
-type CandidateStatus = "new" | "already_imported" | "ignored";
+type CandidateStatus = "new" | "filtered_out" | "already_imported" | "ignored";
 
 interface ScannedCandidate extends OutlookPdfAttachment {
   itemKey: string;
   sourceHash: string;
+  baseStatus: "new" | "already_imported" | "ignored";
+  baseReason?: string;
   status: CandidateStatus;
   reason?: string;
+  isStrongOrderMatch?: boolean;
   selected: boolean;
   importState?: "idle" | "importing" | "done" | "duplicate" | "error";
   importMessage?: string;
@@ -56,7 +61,8 @@ export const OutlookImportModal: React.FC<OutlookImportModalProps> = ({
   onClose,
   onImported,
 }) => {
-  const [daysBack, setDaysBack] = useState(14);
+  const [daysBack, setDaysBack] = useState(2);
+  const [daysDraft, setDaysDraft] = useState<string | null>(null);
   const [categoryName, setCategoryName] = useState("Last Import");
   const [applyCategory, setApplyCategory] = useState(true);
   const [availableCategories, setAvailableCategories] = useState<string[]>([
@@ -64,12 +70,18 @@ export const OutlookImportModal: React.FC<OutlookImportModalProps> = ({
   ]);
   const [accountUsed, setAccountUsed] = useState<string>("");
 
+  const [useDomainFilter, setUseDomainFilter] = useState(true);
+  const [useSmartScan, setUseSmartScan] = useState(true);
+  const [domainsInput, setDomainsInput] = useState(() =>
+    getSavedClientDomains().join(", ")
+  );
+
   const [isScanning, setIsScanning] = useState(false);
-  const [isImporting, setIsImporting] = useState(false);
+  const isImporting = false;
   const [scanError, setScanError] = useState<string | null>(null);
   const [hasScanned, setHasScanned] = useState(false);
   const [candidates, setCandidates] = useState<ScannedCandidate[]>([]);
-  const [filterTab, setFilterTab] = useState<"all" | CandidateStatus>("all");
+  const [filterTab, setFilterTab] = useState<"all" | CandidateStatus>("new");
   const [finalSummary, setFinalSummary] = useState<{
     imported: number;
     duplicates: number;
@@ -79,10 +91,64 @@ export const OutlookImportModal: React.FC<OutlookImportModalProps> = ({
 
   useEscClose(isOpen && !isScanning && !isImporting, onClose);
 
+  const applyClassificationToList = (
+    list: ScannedCandidate[],
+    domainFilterOn: boolean,
+    smartScanOn: boolean,
+    domainsRaw: string
+  ): ScannedCandidate[] => {
+    const allowedDomains = parseClientDomainsInput(domainsRaw);
+    return list
+      .map((c) => {
+        if (c.baseStatus === "ignored") {
+          return { ...c, status: "ignored" as const, reason: c.baseReason, selected: false };
+        }
+        if (c.baseStatus === "already_imported") {
+          return {
+            ...c,
+            status: "already_imported" as const,
+            reason: c.baseReason,
+            selected: false,
+          };
+        }
+
+        const res = classifyOutlookPdfCandidate({
+          senderEmail: c.sender_email,
+          senderName: c.sender_name,
+          subject: c.subject,
+          filename: c.filename,
+          allowedDomains,
+          useDomainFilter: domainFilterOn,
+          useSmartScan: smartScanOn,
+        });
+
+        const nextStatus: CandidateStatus =
+          res.classification === "filtered_out" ? "filtered_out" : "new";
+
+        return {
+          ...c,
+          status: nextStatus,
+          reason: res.reason,
+          isStrongOrderMatch: res.isStrongOrderMatch,
+          selected: nextStatus === "new",
+        };
+      })
+      .sort((a, b) => {
+        const scoreA = a.isStrongOrderMatch ? 0 : 1;
+        const scoreB = b.isStrongOrderMatch ? 0 : 1;
+        if (scoreA !== scoreB) return scoreA - scoreB;
+        return (b.received_iso || "").localeCompare(a.received_iso || "");
+      });
+  };
+
   const handleScan = async () => {
     setIsScanning(true);
     setScanError(null);
     setFinalSummary(null);
+
+    const parsedDomains = parseClientDomainsInput(domainsInput);
+    saveClientDomains(parsedDomains);
+
     try {
       const res = await scanOutlookOrderPdfs(daysBack, "bricoclass@live.it");
       setAccountUsed(res.account_used || "Outlook Classic");
@@ -91,7 +157,7 @@ export const OutlookImportModal: React.FC<OutlookImportModalProps> = ({
       setAvailableCategories(Array.from(catSet));
 
       const ignoredKeys = getIgnoredOutlookKeys();
-      const built: ScannedCandidate[] = [];
+      const rawBuilt: ScannedCandidate[] = [];
 
       for (const item of res.items) {
         const sourceHash = await computeBase64Hash(item.base64);
@@ -105,30 +171,38 @@ export const OutlookImportModal: React.FC<OutlookImportModalProps> = ({
           clientName: "",
         });
 
-        let status: CandidateStatus = "new";
-        let reason = "";
+        let baseStatus: ScannedCandidate["baseStatus"] = "new";
+        let baseReason = "";
         if (ignoredKeys.has(itemKey) || ignoredKeys.has(sourceHash)) {
-          status = "ignored";
-          reason = "Ignorato dall'utente";
+          baseStatus = "ignored";
+          baseReason = "Ignorato dall'utente";
         } else if (hasCat || dup) {
-          status = "already_imported";
-          reason = dup ? dup.label : `Già categorizzato "${categoryName}"`;
+          baseStatus = "already_imported";
+          baseReason = dup ? dup.label : `Già categorizzato "${categoryName}"`;
         }
 
-        built.push({
+        rawBuilt.push({
           ...item,
           itemKey,
           sourceHash,
-          status,
-          reason,
-          selected: status === "new",
+          baseStatus,
+          baseReason,
+          status: baseStatus,
+          reason: baseReason,
+          selected: baseStatus === "new",
           importState: "idle",
         });
       }
 
-      setCandidates(built);
+      const classified = applyClassificationToList(
+        rawBuilt,
+        useDomainFilter,
+        useSmartScan,
+        domainsInput
+      );
+      setCandidates(classified);
       setHasScanned(true);
-      setFilterTab(built.some((c) => c.status === "new") ? "new" : "all");
+      setFilterTab(classified.some((c) => c.status === "new") ? "new" : "all");
     } catch (err) {
       setScanError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -136,16 +210,35 @@ export const OutlookImportModal: React.FC<OutlookImportModalProps> = ({
     }
   };
 
+  const reclassifyExisting = (
+    nextDomainOn: boolean,
+    nextSmartOn: boolean,
+    nextDomainsRaw: string
+  ) => {
+    saveClientDomains(parseClientDomainsInput(nextDomainsRaw));
+    if (!hasScanned) return;
+    setCandidates((prev) =>
+      applyClassificationToList(prev, nextDomainOn, nextSmartOn, nextDomainsRaw)
+    );
+  };
+
   const counts = useMemo(() => {
     let n = 0;
+    let filtered = 0;
     let already = 0;
     let ignored = 0;
     for (const c of candidates) {
       if (c.status === "new") n++;
+      else if (c.status === "filtered_out") filtered++;
       else if (c.status === "already_imported") already++;
       else ignored++;
     }
-    return { newCount: n, alreadyCount: already, ignoredCount: ignored };
+    return {
+      newCount: n,
+      filteredCount: filtered,
+      alreadyCount: already,
+      ignoredCount: ignored,
+    };
   }, [candidates]);
 
   const visibleCandidates = useMemo(() => {
@@ -159,135 +252,57 @@ export const OutlookImportModal: React.FC<OutlookImportModalProps> = ({
   );
 
   const toggleIgnore = (cand: ScannedCandidate) => {
-    const nextIgnored = cand.status !== "ignored";
+    const nextIgnored = cand.baseStatus !== "ignored";
     setOutlookKeyIgnored(cand.itemKey, nextIgnored);
-    setCandidates((prev) =>
-      prev.map((c) => {
+    setCandidates((prev) => {
+      const updated = prev.map((c) => {
         if (c.itemKey !== cand.itemKey) return c;
-        const nextStatus: CandidateStatus = nextIgnored ? "ignored" : "new";
         return {
           ...c,
-          status: nextStatus,
-          reason: nextIgnored ? "Ignorato dall'utente" : undefined,
-          selected: !nextIgnored,
+          baseStatus: (nextIgnored ? "ignored" : "new") as ScannedCandidate["baseStatus"],
+          baseReason: nextIgnored ? "Ignorato dall'utente" : undefined,
         };
-      })
-    );
+      });
+      return applyClassificationToList(
+        updated,
+        useDomainFilter,
+        useSmartScan,
+        domainsInput
+      );
+    });
   };
 
-  const handleImportSelected = async () => {
+  const handleImportSelected = () => {
     const toImport = candidates.filter((c) => c.selected);
     if (toImport.length === 0) return;
 
-    setIsImporting(true);
-    setScanError(null);
-
-    let imported = 0;
-    let duplicates = 0;
-    let errors = 0;
-    const entryIdsToCategorize: string[] = [];
-
-    for (const cand of toImport) {
-      setCandidates((prev) =>
-        prev.map((c) =>
-          c.itemKey === cand.itemKey ? { ...c, importState: "importing" } : c
-        )
-      );
-
-      try {
-        const extracted = await extractClientOrderFromPdfBase64({
-          base64: cand.base64,
-          filename: cand.filename,
-        });
-
-        const dup = await findDuplicateClientOrder({
-          sourceHash: cand.sourceHash,
-          orderNumber: extracted.orderNumber,
-          clientName: extracted.clientName,
-        });
-
-        if (dup) {
-          duplicates++;
-          entryIdsToCategorize.push(cand.entry_id);
-          setCandidates((prev) =>
-            prev.map((c) =>
-              c.itemKey === cand.itemKey
-                ? {
-                    ...c,
-                    importState: "duplicate",
-                    importMessage: dup.label,
-                    selected: false,
-                  }
-                : c
-            )
-          );
-          continue;
-        }
-
-        await saveClientOrderFromExtraction({
-          extracted,
-          sourceFilename: cand.filename,
-          sourceHash: cand.sourceHash,
-        });
-
-        imported++;
-        entryIdsToCategorize.push(cand.entry_id);
-        setCandidates((prev) =>
-          prev.map((c) =>
-            c.itemKey === cand.itemKey
-              ? {
-                  ...c,
-                  importState: "done",
-                  importMessage: `${extracted.clientName} — Ord. ${extracted.orderNumber}`,
-                  status: "already_imported",
-                  selected: false,
-                }
-              : c
-          )
-        );
-      } catch (err) {
-        errors++;
-        const msg = err instanceof Error ? err.message : String(err);
-        setCandidates((prev) =>
-          prev.map((c) =>
-            c.itemKey === cand.itemKey
-              ? { ...c, importState: "error", importMessage: msg }
-              : c
-          )
-        );
+    useClientOrderImportStore.getState().enqueueImports(
+      toImport.map((c) => ({
+        id: c.itemKey,
+        filename: c.filename,
+        base64: c.base64,
+        sourceHash: c.sourceHash,
+        outlookEntryId: c.entry_id,
+      })),
+      {
+        applyCategory,
+        categoryName: categoryName.trim() || "Last Import",
       }
-    }
+    );
 
-    let categorized = 0;
-    if (applyCategory && entryIdsToCategorize.length > 0) {
-      try {
-        categorized = await applyOutlookCategory(
-          Array.from(new Set(entryIdsToCategorize)),
-          categoryName.trim() || "Last Import",
-          4 // Verde lime
-        );
-      } catch (err) {
-        console.warn("[OutlookImportModal] Errore applicazione categoria:", err);
-      }
-    }
-
-    setFinalSummary({ imported, duplicates, errors, categorized });
-    setIsImporting(false);
-
-    if (imported > 0) {
-      onImported(
-        `Da Outlook: importat${imported === 1 ? "o" : "i"} ${imported} ordin${
-          imported === 1 ? "e" : "i"
-        }${categorized > 0 ? ` (categoria "${categoryName}" applicata a ${categorized} email)` : ""}.`
-      );
-    }
+    onImported(
+      `Avviata importazione in background di ${toImport.length} ordin${
+        toImport.length === 1 ? "e" : "i"
+      }. Puoi continuare a usare Last liberamente.`
+    );
+    onClose();
   };
 
   if (!isOpen) return null;
 
   return (
     <div className="fixed inset-0 z-[130] flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm">
-      <div className="flex max-h-[90vh] w-full max-w-5xl flex-col overflow-hidden rounded-xl border border-[var(--border)] bg-[var(--card)] text-[var(--foreground)] shadow-2xl">
+      <div className="flex max-h-[92vh] w-full max-w-5xl flex-col overflow-hidden rounded-xl border border-[var(--border)] bg-[var(--card)] text-[var(--foreground)] shadow-2xl">
         {/* Header */}
         <div className="flex items-center justify-between border-b border-[var(--border)] px-5 py-3.5">
           <div className="flex items-center gap-2.5">
@@ -297,7 +312,7 @@ export const OutlookImportModal: React.FC<OutlookImportModalProps> = ({
                 Controlla Outlook Classic (bricoclass@live.it)
               </h2>
               <p className="text-[11px] text-[var(--muted-foreground)]">
-                Legge gli allegati PDF direttamente da Outlook senza salvare file sul PC e applica la categoria verde lime &ldquo;{categoryName}&rdquo;.
+                Filtra per domini clienti, scarta automaticamente preventivi/fatture/DDT/listini e applica la categoria &ldquo;{categoryName}&rdquo;.
               </p>
             </div>
           </div>
@@ -311,7 +326,7 @@ export const OutlookImportModal: React.FC<OutlookImportModalProps> = ({
           </button>
         </div>
 
-        {/* Controlli Slider + Categoria */}
+        {/* Controlli Slider + Categoria + Domini + Scan Intelligente */}
         <div className="border-b border-[var(--border)] bg-[var(--background)]/60 px-5 py-3.5 space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-4">
             {/* Slider periodo */}
@@ -329,14 +344,35 @@ export const OutlookImportModal: React.FC<OutlookImportModalProps> = ({
                 <input
                   type="range"
                   min={1}
-                  max={60}
-                  value={daysBack}
+                  max={150}
+                  value={Math.min(150, Math.max(1, daysBack))}
                   onChange={(e) => setDaysBack(Number(e.target.value))}
                   disabled={isScanning || isImporting}
                   className="flex-1 accent-sky-500 cursor-pointer"
                 />
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  maxLength={3}
+                  value={daysDraft ?? String(daysBack)}
+                  onChange={(e) => {
+                    const digits = e.target.value.replace(/\D/g, "");
+                    setDaysDraft(digits);
+                    if (digits) {
+                      const parsed = parseInt(digits, 10);
+                      if (!Number.isNaN(parsed)) {
+                        setDaysBack(Math.min(365, Math.max(1, parsed)));
+                      }
+                    }
+                  }}
+                  onBlur={() => setDaysDraft(null)}
+                  disabled={isScanning || isImporting}
+                  aria-label="Numero di giorni da controllare"
+                  title="Inserisci manualmente il numero di giorni (1-365)"
+                  className="w-12 rounded-md border border-[var(--border)] bg-[var(--background)] px-2 py-1 text-center text-xs font-semibold tabular-nums focus:outline-none focus:border-sky-500"
+                />
                 <div className="flex items-center gap-1 text-[10px]">
-                  {[7, 14, 30, 60].map((d) => (
+                  {[7, 14, 30, 90, 150].map((d) => (
                     <button
                       key={d}
                       type="button"
@@ -395,6 +431,54 @@ export const OutlookImportModal: React.FC<OutlookImportModalProps> = ({
               </button>
             </div>
           </div>
+
+          {/* Riga Filtro Domini & Scan Intelligente */}
+          <div className="flex flex-wrap items-center gap-3 pt-1 border-t border-[var(--border)]/50">
+            <label className="flex items-center gap-1.5 text-xs cursor-pointer shrink-0">
+              <input
+                type="checkbox"
+                checked={useDomainFilter}
+                onChange={(e) => {
+                  const next = e.target.checked;
+                  setUseDomainFilter(next);
+                  reclassifyExisting(next, useSmartScan, domainsInput);
+                }}
+                className="rounded accent-violet-500"
+              />
+              <Filter className="h-3.5 w-3.5 text-violet-400" />
+              <span className="font-semibold">Solo domini clienti:</span>
+            </label>
+
+            <input
+              type="text"
+              value={domainsInput}
+              onChange={(e) => {
+                const val = e.target.value;
+                setDomainsInput(val);
+                reclassifyExisting(useDomainFilter, useSmartScan, val);
+              }}
+              disabled={!useDomainFilter}
+              placeholder="es. cartierecarrara.com, wepa.eu, carraralab.com"
+              className="flex-1 min-w-[220px] rounded-lg border border-[var(--border)] bg-[var(--background)] px-2.5 py-1 text-xs disabled:opacity-40 focus:outline-none focus:border-violet-500"
+            />
+
+            <label className="flex items-center gap-1.5 text-xs cursor-pointer shrink-0">
+              <input
+                type="checkbox"
+                checked={useSmartScan}
+                onChange={(e) => {
+                  const next = e.target.checked;
+                  setUseSmartScan(next);
+                  reclassifyExisting(useDomainFilter, next, domainsInput);
+                }}
+                className="rounded accent-emerald-500"
+              />
+              <ShieldCheck className="h-3.5 w-3.5 text-emerald-400" />
+              <span className="font-semibold">
+                Scan intelligente (escludi preventivi, fatture, DDT, listini)
+              </span>
+            </label>
+          </div>
         </div>
 
         {/* Body */}
@@ -426,14 +510,14 @@ export const OutlookImportModal: React.FC<OutlookImportModalProps> = ({
                 Imposta il periodo e clicca &ldquo;Cerca in Outlook&rdquo;
               </p>
               <p className="mt-1 max-w-md text-xs text-[var(--muted-foreground)]">
-                Outlook Classic deve essere aperto sul PC. Verranno mostrate tutte le email con allegati PDF divise tra nuove, già importate e ignorate.
+                Outlook Classic deve essere aperto sul PC. I PDF verranno filtrati automaticamente per domini clienti e tipologia documento.
               </p>
             </div>
           )}
 
           {hasScanned && (
             <>
-              {/* Barra riepilogo trovati / già importati / ignorati */}
+              {/* Barra riepilogo */}
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex flex-wrap items-center gap-2 text-xs">
                   <button
@@ -445,7 +529,18 @@ export const OutlookImportModal: React.FC<OutlookImportModalProps> = ({
                         : "border-[var(--border)] text-[var(--muted-foreground)]"
                     }`}
                   >
-                    Nuovi ({counts.newCount})
+                    Nuovi ordini ({counts.newCount})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setFilterTab("filtered_out")}
+                    className={`rounded-md border px-2.5 py-1 cursor-pointer ${
+                      filterTab === "filtered_out"
+                        ? "border-amber-500 bg-amber-500/20 text-amber-200 font-semibold"
+                        : "border-[var(--border)] text-[var(--muted-foreground)]"
+                    }`}
+                  >
+                    Filtrati / Non ordini ({counts.filteredCount})
                   </button>
                   <button
                     type="button"
@@ -491,7 +586,7 @@ export const OutlookImportModal: React.FC<OutlookImportModalProps> = ({
 
               {visibleCandidates.length === 0 ? (
                 <p className="py-8 text-center text-xs text-[var(--muted-foreground)]">
-                  Nessun allegato PDF in questa categoria per gli ultimi {daysBack} giorni.
+                  Nessun allegato PDF in questa sezione per gli ultimi {daysBack} giorni.
                 </p>
               ) : (
                 <div className="divide-y divide-[var(--border)]/50 rounded-lg border border-[var(--border)] bg-[var(--background)]">
@@ -525,6 +620,16 @@ export const OutlookImportModal: React.FC<OutlookImportModalProps> = ({
                             <span className="text-[11px] text-[var(--muted-foreground)]">
                               {formatDateTimeIt(cand.received_iso)}
                             </span>
+                            {cand.isStrongOrderMatch && cand.status === "new" && (
+                              <span className="rounded bg-emerald-500/20 border border-emerald-500/40 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-300">
+                                Ordine riconosciuto
+                              </span>
+                            )}
+                            {cand.status === "filtered_out" && cand.reason && (
+                              <span className="rounded bg-amber-500/15 border border-amber-500/30 px-1.5 py-0.5 text-[10px] font-semibold text-amber-300">
+                                {cand.reason}
+                              </span>
+                            )}
                             {cand.categories.map((cat) => (
                               <span
                                 key={cat}
@@ -546,8 +651,13 @@ export const OutlookImportModal: React.FC<OutlookImportModalProps> = ({
                           </div>
 
                           <div className="mt-0.5 text-[11px] text-[var(--muted-foreground)] truncate">
-                            <strong>{cand.sender_name || cand.sender_email}</strong> —{" "}
-                            {cand.subject}
+                            <strong>
+                              {cand.sender_name || cand.sender_email}
+                            </strong>
+                            {cand.sender_email && cand.sender_name ? (
+                              <span className="opacity-70"> ({cand.sender_email})</span>
+                            ) : null}{" "}
+                            — {cand.subject}
                           </div>
 
                           {cand.importState === "importing" && (
