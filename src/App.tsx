@@ -30,8 +30,7 @@ const ClientListPage = lazy(() => import("@/features/clients/ClientListPage").th
 const QuoteStudioPage = lazy(() => import("@/features/quotes/QuoteStudioPage").then((module) => ({ default: module.QuoteStudioPage })));
 const ElectronicInvoicesPage = lazy(() => import("@/features/invoices/ElectronicInvoicesPage").then((module) => ({ default: module.ElectronicInvoicesPage })));
 const OrderManagerPage = lazy(() => import("@/features/orders/OrderManagerPage").then((module) => ({ default: module.OrderManagerPage })));
-const ClientOrdersPage = lazy(() => import("@/features/client-orders/ClientOrdersPage").then((module) => ({ default: module.ClientOrdersPage })));
-const OrNumbersPage = lazy(() => import("@/features/or-numbers/OrNumbersPage").then((module) => ({ default: module.OrNumbersPage })));
+const ClientOrdersHubPage = lazy(() => import("@/features/client-orders/ClientOrdersHubPage").then((module) => ({ default: module.ClientOrdersHubPage })));
 const OffersPage = lazy(() => import("@/features/offers/OffersPage").then((module) => ({ default: module.OffersPage })));
 const NotesPage = lazy(() => import("@/features/notes/NotesPage").then((module) => ({ default: module.NotesPage })));
 const AiAssistantPage = lazy(() => import("@/features/ai-assistant/AiAssistantPage").then((module) => ({ default: module.AiAssistantPage })));
@@ -528,7 +527,7 @@ export function App() {
       case "orders":
         return renderLazyPage(<OrderManagerPage windowId={windowId} />);
       case "client-orders":
-        return renderLazyPage(<ClientOrdersPage windowId={windowId} />);
+        return renderLazyPage(<ClientOrdersHubPage windowId={windowId} initialView="client-orders" />);
       case "price-lists":
         return renderLazyPage(<ProductListPage windowId={windowId} />);
       case "settings":
@@ -550,7 +549,7 @@ export function App() {
       case "invoices":
         return renderLazyPage(<ElectronicInvoicesPage />);
       case "or-numbers":
-        return renderLazyPage(<OrNumbersPage windowId={windowId} />);
+        return renderLazyPage(<ClientOrdersHubPage windowId={windowId} initialView="or-numbers" />);
       case "offers":
         return renderLazyPage(<OffersPage windowId={windowId} />);
       case "notes":

@@ -139,20 +139,8 @@ export const ALL_TOPBAR_NAV_MODULES: NavModule[] = [
     ),
   },
   {
-    id: "or-numbers",
-    title: "OR Numbers",
-    componentId: "or-numbers",
-    accentColor: "#94a3b8",
-    icon: (
-      <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
-        <rect x="3" y="3" width="18" height="18" rx="4" fill="#475569" />
-        <path d="M7 9h10M7 15h10M10 6l-1 12M15 6l-1 12" stroke="#e2e8f0" strokeWidth="2" strokeLinecap="round" />
-      </svg>
-    ),
-  },
-  {
     id: "client-orders",
-    title: "Ordini Clienti",
+    title: "Ordini",
     componentId: "client-orders",
     accentColor: "#8b5cf6",
     icon: (
@@ -654,6 +642,17 @@ export const TopNavBar: React.FC = () => {
     if (!list.includes("ai-assistant")) {
       const dashIdx = list.indexOf("dashboard");
       list.splice(dashIdx !== -1 ? dashIdx : 0, 0, "ai-assistant");
+    }
+    // Posiziona "Ordini" (client-orders) subito dopo "Archivio DDT"
+    const existingClientOrdersIdx = list.indexOf("client-orders");
+    if (existingClientOrdersIdx !== -1) {
+      list.splice(existingClientOrdersIdx, 1);
+    }
+    const archiveIdx = list.indexOf("ddt-archive");
+    if (archiveIdx !== -1) {
+      list.splice(archiveIdx + 1, 0, "client-orders");
+    } else {
+      list.push("client-orders");
     }
     return list;
   }, [userOrder]);
