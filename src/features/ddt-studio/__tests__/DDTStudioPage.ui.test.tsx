@@ -46,6 +46,7 @@ vi.mock("../services/ddtIncrementalSyncService", () => ({
 
 vi.mock("../services/ddtNavigation", () => ({
   subscribeToOpenDdt: () => () => {},
+  subscribeToCreateDdtFromOrder: () => () => {},
 }));
 
 vi.mock("../services/ddtSnapshotService", () => ({

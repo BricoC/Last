@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
   FileUp,
+  Mail,
   FileText,
   FileSpreadsheet,
   FilePlus2,
@@ -36,6 +37,7 @@ import {
   exportClientOrdersReportPdf,
 } from "./services/clientOrderReportService";
 import { PdfImportModal } from "./components/PdfImportModal";
+import { OutlookImportModal } from "./components/OutlookImportModal";
 import { CreateDdtFromOrderModal } from "./components/CreateDdtFromOrderModal";
 import { QuoteQuickViewModal } from "./components/QuoteQuickViewModal";
 import { DDTQuickViewModal } from "@/features/ddt-studio/components/DDTQuickViewModal";
@@ -133,6 +135,7 @@ export const ClientOrdersPage: React.FC<ClientOrdersPageProps> = () => {
   const [notice, setNotice] = useState<string | null>(null);
 
   const [isImportOpen, setIsImportOpen] = useState(false);
+  const [isOutlookOpen, setIsOutlookOpen] = useState(false);
   const [quickViewDdtId, setQuickViewDdtId] = useState<string | null>(null);
   const [quickViewQuoteId, setQuickViewQuoteId] = useState<string | null>(null);
   const [createDdtOrder, setCreateDdtOrder] = useState<ClientOrder | null>(null);
@@ -338,6 +341,15 @@ export const ClientOrdersPage: React.FC<ClientOrdersPageProps> = () => {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setIsOutlookOpen(true)}
+            className="flex items-center gap-1.5 rounded-lg bg-sky-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-sky-500 cursor-pointer"
+          >
+            <Mail className="h-3.5 w-3.5" />
+            Controlla Outlook
+          </button>
+
           <button
             type="button"
             onClick={() => setIsImportOpen(true)}
@@ -828,6 +840,15 @@ export const ClientOrdersPage: React.FC<ClientOrdersPageProps> = () => {
               count === 1 ? "e" : "i"
             } da PDF con successo.`
           );
+          void loadData();
+        }}
+      />
+
+      <OutlookImportModal
+        isOpen={isOutlookOpen}
+        onClose={() => setIsOutlookOpen(false)}
+        onImported={(summaryText) => {
+          setNotice(summaryText);
           void loadData();
         }}
       />

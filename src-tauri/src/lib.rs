@@ -8,6 +8,7 @@ mod ddt_commands;
 mod ddt_delete_command;
 mod ddt_types;
 mod offer_attachments_commands;
+mod outlook_orders_commands;
 mod quote_commands;
 mod quote_persistence;
 mod quote_types;
@@ -844,6 +845,8 @@ pub fn run() {
             send_order_email,
             send_email_with_attachments,
             copy_files_to_clipboard,
+            outlook_orders_commands::scan_outlook_order_pdfs,
+            outlook_orders_commands::apply_outlook_category,
             ddt_commands::save_ddt_transaction,
             ddt_commands::replace_ddt_transaction,
             sqlite_batch::apply_local_database_batch,
