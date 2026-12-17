@@ -238,4 +238,30 @@ describe("geminiAssistantService", () => {
     expect(bodySent.tools).toBeUndefined();
     expect(bodySent.systemInstruction?.parts?.[0]?.text).not.toContain("SCHEMA ATTUALE");
   });
+
+  it("instructs the model to divide *_subunits by 100000.0 (5 decimals) and not 100.0", async () => {
+    mockGetPreference.mockImplementation(async (key: string) => {
+      if (key === "ai_gemini_api_key") return "AIzaTestKey";
+      if (key === "ai_gemini_model") return "gemini-3.5-flash-lite";
+      return "";
+    });
+    mockSelect.mockResolvedValueOnce([
+      { name: "ddt_documents", sql: "CREATE TABLE ddt_documents (id TEXT PRIMARY KEY, total_taxable_subunits INTEGER)" },
+    ]);
+
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce({
+      ok: true,
+      json: async () => ({
+        usageMetadata: { promptTokenCount: 100, candidatesTokenCount: 20, totalTokenCount: 120 },
+        candidates: [{ content: { parts: [{ text: "Ok" }] } }],
+      }),
+    } as Response);
+
+    await askGeminiAssistant([{ role: "user", text: "dammi il fatturato della ddt 4100" }]);
+
+    const bodySent = JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body || "{}"));
+    const systemText = String(bodySent.systemInstruction?.parts?.[0]?.text || "");
+    expect(systemText).toContain("100000.0");
+    expect(systemText).not.toContain("centesimi di euro (dividi per `100.0`");
+  });
 });

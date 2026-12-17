@@ -868,6 +868,32 @@ export async function findMatchingQuotesForOrders(
   return result;
 }
 
+export function doesOrderReferenceMatch(ddtRefRaw: string, targetRaw: string): boolean {
+  const ddtRef = String(ddtRefRaw || "").trim().toUpperCase();
+  const target = String(targetRaw || "").trim().toUpperCase();
+  if (!ddtRef || !target || target.length < 4) return false;
+  if (ddtRef.includes(target)) return true;
+
+  // Confronto alfanumerico compatto (es. "RDA_0011899050" vs "RDA 0011899050")
+  const compactDdt = ddtRef.replace(/[^A-Z0-9]/g, "");
+  const compactTarget = target.replace(/[^A-Z0-9]/g, "");
+  if (compactTarget.length >= 4 && compactDdt.includes(compactTarget)) return true;
+
+  // Confronto sul nucleo numerico >= 5 cifre senza zeri iniziali (es. "RDA_0011899050" vs "rda 11899050")
+  const targetNums = (target.match(/\d+/g) || [])
+    .map((n) => n.replace(/^0+/, ""))
+    .filter((n) => n.length >= 5);
+  if (targetNums.length > 0) {
+    const ddtNums = new Set(
+      (ddtRef.match(/\d+/g) || []).map((n) => n.replace(/^0+/, "")).filter(Boolean)
+    );
+    if (targetNums.some((n) => ddtNums.has(n))) {
+      return true;
+    }
+  }
+  return false;
+}
+
 export async function findMatchingDdtsForOrders(
   orders: ClientOrder[]
 ): Promise<Map<string, MatchedDdtInfo[]>> {
@@ -909,8 +935,8 @@ export async function findMatchingDdtsForOrders(
       const ref = String(ddt.order_reference || "").toUpperCase();
       const docNum = String(ddt.doc_number || "").toUpperCase();
 
-      const matchedByOrderNum = Boolean(ordNum && ordNum.length >= 4 && ref.includes(ordNum));
-      const matchedByRef = Boolean(custRef && custRef.length >= 4 && ref.includes(custRef));
+      const matchedByOrderNum = doesOrderReferenceMatch(ref, ordNum);
+      const matchedByRef = doesOrderReferenceMatch(ref, custRef);
       const matchedByDdtNum = Boolean(docNum && linkedNums.includes(docNum));
 
       if (matchedByOrderNum || matchedByRef || matchedByDdtNum) {

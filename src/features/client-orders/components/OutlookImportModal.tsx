@@ -61,7 +61,7 @@ export const OutlookImportModal: React.FC<OutlookImportModalProps> = ({
   onClose,
   onImported,
 }) => {
-  const [daysBack, setDaysBack] = useState(2);
+  const [daysBack, setDaysBack] = useState(1);
   const [daysDraft, setDaysDraft] = useState<string | null>(null);
   const [categoryName, setCategoryName] = useState("Last Import");
   const [applyCategory, setApplyCategory] = useState(true);
@@ -337,7 +337,7 @@ export const OutlookImportModal: React.FC<OutlookImportModalProps> = ({
                   Periodo email da controllare:
                 </span>
                 <span className="font-bold text-sky-300">
-                  Ultimi {daysBack} giorn{daysBack === 1 ? "o" : "i"}
+                  {daysBack === 1 ? "Ultimo 1 giorno" : `Ultimi ${daysBack} giorni`}
                 </span>
               </div>
               <div className="flex items-center gap-3">

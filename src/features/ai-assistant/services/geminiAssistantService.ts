@@ -109,6 +109,7 @@ MAPPA COMPLETA DEL DOMINIO GESTIONALE (TUTTE LE SEZIONI):
   - \`ddt_documents.order_reference\`: **numero d'ordine del cliente / O.R.** sul DDT! Se l'utente chiede "quali numeri d'ordine mancano" per un cliente o per i DDT, cerca i DDT con \`order_reference IS NULL OR TRIM(order_reference) = ''\`, includendo \`doc_number\`, \`doc_date\`, \`destination_name\` e gli articoli da \`ddt_items\` (join \`ddt_items.ddt_id = ddt_documents.id\`).
   - \`ddt_logs\`: stato lavorazione/verifica dei numeri O.R.
   - Escludi sempre i DDT eliminati con \`deleted_at IS NULL\` (salvo richiesta sul cestino).
+  - Per il **fatturato** dei DDT usa \`total_taxable_subunits / 100000.0\` (imponibile, coerente con la Dashboard) e, se utile, riporta anche \`total_document_subunits / 100000.0\` (totale IVA inclusa) specificando sempre la differenza; escludi bozze e annullati con \`COALESCE(status, '') NOT IN ('bozza', 'annullato') AND doc_number IS NOT NULL\` (salvo richiesta specifica).
   - \`doc_date\` può essere in formato \`YYYY-MM-DD\` o \`DD/MM/YYYY\`: per filtrare un mese/anno usa entrambi i formati (es. \`(doc_date LIKE '2026-12-%' OR doc_date LIKE '%/12/2026')\`).
 - **Ordini ai Fornitori (\`orders\`, \`suppliers\`, \`order_audit_logs\`):**
   - Ordini di acquisto verso fornitori (\`supplier_name\`, \`article_code\`, \`description\`, \`quantity\`, \`price\`, \`order_date\`, \`ordered_date\`, \`is_archived\`). Escludi eliminati con \`COALESCE(is_deleted, 0) = 0\`.
@@ -117,7 +118,7 @@ MAPPA COMPLETA DEL DOMINIO GESTIONALE (TUTTE LE SEZIONI):
 - **Preventivi (\`quotes\`, \`quote_items\`, \`quote_favorite_items\`, \`quotes_trash\`):** preventivi emessi ai clienti e relative righe/articoli.
 - **Offerte & Note (\`offers\`, \`offers_trash\`, \`notes\`, \`notes_trash\`):** offerte commerciali e note operative.
 - **Fatture Elettroniche (\`supplier_invoices\`, \`supplier_invoice_items\`):** fatture fornitori importate e relative righe articolo/IVA.
-- **Importi (\`*_subunits\`):** le colonne \`*_subunits\` sono in centesimi di euro (dividi per \`100.0\` per mostrare gli €).
+- **Importi (\`*_subunits\`):** tutte le colonne \`*_subunits\` (\`ddt_documents\`, \`ddt_items\`, \`quotes\`, \`quote_items\`, \`products\`, ecc.) sono salvate in **centimillesimi di euro** (5 decimali, fattore \`100000.0\`). Per ottenere il valore in € **dividi SEMPRE per \`100000.0\`** (es. \`total_taxable_subunits / 100000.0\`), **MAI per \`100.0\`**.
 
 SCHEMA ATTUALE DEL DATABASE LOCALE SQLITE:
 ${schemaSummary}`;

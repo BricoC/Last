@@ -12,6 +12,7 @@ import {
   computeDynamicOrderStatus,
   computeOrderItemDiscountPct,
   doItemDescriptionsMatch,
+  doesOrderReferenceMatch,
   extractDdtNumbersFromOrder,
   extractPureDdtCitations,
   extractQuoteCodesFromOrder,
@@ -456,5 +457,12 @@ describe("clientOrderPdfParser", () => {
         totalAmount: 9,
       })
     ).toBe("0");
+  });
+
+  it("matches RDA customer_ref even with spaces and omitted leading zeros", () => {
+    expect(doesOrderReferenceMatch("rda 11899050", "RDA_0011899050")).toBe(true);
+    expect(doesOrderReferenceMatch("RDA_0011899050", "RDA_0011899050")).toBe(true);
+    expect(doesOrderReferenceMatch("11899050", "RDA_0011899050")).toBe(true);
+    expect(doesOrderReferenceMatch("rda 99999999", "RDA_0011899050")).toBe(false);
   });
 });
