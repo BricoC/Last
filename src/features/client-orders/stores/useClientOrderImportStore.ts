@@ -49,9 +49,15 @@ interface ClientOrderImportState {
   clearBanner: () => void;
 }
 
-let activeRunToken = 0;
+interface QueuedImportItem {
+  job: BackgroundOrderImportJob;
+  applyCategory: boolean;
+  categoryName: string;
+}
 
-export const useClientOrderImportStore = create<ClientOrderImportState>((set) => ({
+const pendingQueue: QueuedImportItem[] = [];
+
+export const useClientOrderImportStore = create<ClientOrderImportState>((set, get) => ({
   isRunning: false,
   total: 0,
   processed: 0,
@@ -84,9 +90,16 @@ export const useClientOrderImportStore = create<ClientOrderImportState>((set) =>
   enqueueImports: (jobs, options) => {
     if (jobs.length === 0) return;
 
-    const token = ++activeRunToken;
     const applyCategory = Boolean(options?.applyCategory);
     const categoryName = (options?.categoryName || "Last Import").trim() || "Last Import";
+    for (const job of jobs) {
+      pendingQueue.push({ job, applyCategory, categoryName });
+    }
+
+    if (get().isRunning) {
+      set((s) => ({ total: s.total + jobs.length }));
+      return;
+    }
 
     set({
       isRunning: true,
@@ -103,23 +116,32 @@ export const useClientOrderImportStore = create<ClientOrderImportState>((set) =>
     });
 
     void (async () => {
+      let processed = 0;
       let imported = 0;
       let duplicates = 0;
       let errors = 0;
       let lastError: string | null = null;
       const results: ImportJobResult[] = [];
-      const entryIdsToCategorize: string[] = [];
+      const entryIdsByCategory = new Map<string, Set<string>>();
 
-      for (let i = 0; i < jobs.length; i++) {
-        if (token !== activeRunToken) return;
-        const job = jobs[i];
+      while (pendingQueue.length > 0) {
+        const queued = pendingQueue.shift()!;
+        const { job } = queued;
 
         set({ currentFilename: job.filename });
 
         // Pausa leggera sui lotti grandi (la rotazione flash-lite <-> flash raddoppia la capacità)
-        if (i > 0 && jobs.length > 4) {
+        if (processed > 0 && get().total > 4) {
           await new Promise((r) => setTimeout(r, 1500));
         }
+
+        const trackCategory = () => {
+          if (queued.applyCategory && job.outlookEntryId) {
+            const setForCat = entryIdsByCategory.get(queued.categoryName) || new Set<string>();
+            setForCat.add(job.outlookEntryId);
+            entryIdsByCategory.set(queued.categoryName, setForCat);
+          }
+        };
 
         try {
           const extracted = await extractClientOrderFromPdfBase64({
@@ -135,7 +157,7 @@ export const useClientOrderImportStore = create<ClientOrderImportState>((set) =>
 
           if (dup) {
             duplicates++;
-            if (job.outlookEntryId) entryIdsToCategorize.push(job.outlookEntryId);
+            trackCategory();
             results.push({
               id: job.id,
               filename: job.filename,
@@ -153,7 +175,7 @@ export const useClientOrderImportStore = create<ClientOrderImportState>((set) =>
             });
             await saveClientOrderPdfCopy(job.sourceHash, job.filename, job.base64);
             imported++;
-            if (job.outlookEntryId) entryIdsToCategorize.push(job.outlookEntryId);
+            trackCategory();
             results.push({
               id: job.id,
               filename: job.filename,
@@ -179,8 +201,9 @@ export const useClientOrderImportStore = create<ClientOrderImportState>((set) =>
           });
         }
 
+        processed++;
         set({
-          processed: i + 1,
+          processed,
           imported,
           duplicates,
           errors,
@@ -190,13 +213,12 @@ export const useClientOrderImportStore = create<ClientOrderImportState>((set) =>
       }
 
       let categorized = 0;
-      if (applyCategory && entryIdsToCategorize.length > 0) {
+      const usedCategories: string[] = [];
+      for (const [catName, entrySet] of entryIdsByCategory.entries()) {
+        if (entrySet.size === 0) continue;
+        usedCategories.push(catName);
         try {
-          categorized = await applyOutlookCategory(
-            Array.from(new Set(entryIdsToCategorize)),
-            categoryName,
-            4
-          );
+          categorized += await applyOutlookCategory(Array.from(entrySet), catName, 4);
         } catch (err) {
           console.warn("[ClientOrderImportRunner] Errore categoria Outlook:", err);
         }
@@ -206,7 +228,9 @@ export const useClientOrderImportStore = create<ClientOrderImportState>((set) =>
         `Importati: ${imported}`,
         duplicates > 0 ? `Duplicati: ${duplicates}` : null,
         errors > 0 ? `Errori: ${errors}` : null,
-        categorized > 0 ? `Categoria "${categoryName}": ${categorized}` : null,
+        categorized > 0
+          ? `Categoria "${usedCategories.join(", ")}": ${categorized}`
+          : null,
       ].filter(Boolean);
 
       set({

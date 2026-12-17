@@ -263,5 +263,19 @@ describe("geminiAssistantService", () => {
     const systemText = String(bodySent.systemInstruction?.parts?.[0]?.text || "");
     expect(systemText).toContain("100000.0");
     expect(systemText).not.toContain("centesimi di euro (dividi per `100.0`");
+
+    // Verifica che la chiave API sia nell'header e non nell'URL
+    const calledUrl = String(fetchMock.mock.calls[0]?.[0] || "");
+    const calledHeaders = (fetchMock.mock.calls[0]?.[1]?.headers || {}) as Record<string, string>;
+    expect(calledUrl).not.toContain("key=");
+    expect(calledHeaders["x-goog-api-key"]).toBe("AIzaTestKey");
+  });
+
+  it("blocks SELECT queries against sensitive tables like app_users and app_preferences", () => {
+    expect(validateReadOnlySql("SELECT * FROM app_users").valid).toBe(false);
+    expect(validateReadOnlySql("SELECT username, password_hash FROM app_users").valid).toBe(false);
+    expect(validateReadOnlySql("SELECT * FROM app_preferences").valid).toBe(false);
+    expect(validateReadOnlySql("SELECT name FROM sqlite_master").valid).toBe(false);
+    expect(validateReadOnlySql("SELECT * FROM ddt_documents LIMIT 5").valid).toBe(true);
   });
 });

@@ -192,7 +192,7 @@ export const DDTArticoliTable = forwardRef<DDTArticoliTableHandle, DDTArticoliTa
         updatedData.unit = String(updatedData.unit).trim().toUpperCase();
       }
       if (colId === "description" && updatedData.description) {
-        updatedData.description = String(updatedData.description).toUpperCase();
+        updatedData.description = String(updatedData.description).trim().toUpperCase();
       }
 
       // Se la riga ha solo testo nella descrizione (nessun prezzo, importo o costo), è una nota informativa
@@ -941,8 +941,8 @@ export const DDTArticoliTable = forwardRef<DDTArticoliTableHandle, DDTArticoliTa
           isSearchModalOpen,
           onFocusSearchModal,
         },
-        valueParser: (p: any) => (p.newValue ? String(p.newValue).toUpperCase() : ""),
-        valueFormatter: (p: any) => (p.value ? String(p.value).toUpperCase() : ""),
+        valueParser: (p: any) => (p.newValue ? String(p.newValue).trim().toUpperCase() : ""),
+        valueFormatter: (p: any) => (p.value ? String(p.value).trim().toUpperCase() : ""),
         cellStyle: {
           fontSize: "12px",
           fontWeight: 500,

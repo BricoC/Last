@@ -310,6 +310,20 @@ describe("clientOrderPdfParser", () => {
       )
     ).toBe(false);
 
+    // Varianti a lettera singola (es. Terry Unionbox B vs C vs D) non devono incrociarsi
+    expect(
+      doItemDescriptionsMatch(
+        "Terry Unionbox B Rif. offerta 2026.035 del 15/12/26",
+        "TERRY UNIONBOX C"
+      )
+    ).toBe(false);
+    expect(
+      doItemDescriptionsMatch(
+        "Terry Unionbox B Rif. offerta 2026.035 del 15/12/26",
+        "TERRY UNIONBOX B"
+      )
+    ).toBe(true);
+
     // Casi reali DDT 1362 ("KIT AGHI PER SCROSTATORE" vs "KIT AGHI PER RC5625") e DDT 2775 ("RASCHIETTI CV2 PIERI..." vs "RASCHIETTI")
     expect(
       doItemDescriptionsMatch("KIT AGHI PER SCROSTATORE", "KIT AGHI PER RC5625")

@@ -719,6 +719,38 @@ export function doItemDescriptionsMatch(orderDesc: string, ddtDesc: string): boo
     }
   }
 
+  // Guardia su varianti a lettera singola (es. "TERRY UNIONBOX B" vs "TERRY UNIONBOX C")
+  const IGNORED_SINGLE_LETTERS = new Set([
+    "A",
+    "D",
+    "E",
+    "G",
+    "I",
+    "L",
+    "M",
+    "N",
+    "O",
+    "P",
+    "R",
+    "S",
+    "T",
+    "X",
+  ]);
+  const singleLettersA = a
+    .split(" ")
+    .filter((w) => w.length === 1 && /^[A-Z]$/.test(w) && !IGNORED_SINGLE_LETTERS.has(w));
+  const singleLettersB = b
+    .split(" ")
+    .filter((w) => w.length === 1 && /^[A-Z]$/.test(w) && !IGNORED_SINGLE_LETTERS.has(w));
+  if (singleLettersA.length > 0 && singleLettersB.length > 0) {
+    const setLA = new Set(singleLettersA);
+    const setLB = new Set(singleLettersB);
+    const allMatch =
+      singleLettersA.every((ch) => setLB.has(ch)) &&
+      singleLettersB.every((ch) => setLA.has(ch));
+    if (!allMatch) return false;
+  }
+
   if (a.length >= 6 && b.length >= 6 && (a.includes(b) || b.includes(a))) {
     return true;
   }

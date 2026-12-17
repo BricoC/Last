@@ -23,6 +23,13 @@ const FORBIDDEN_SQL_KEYWORDS = [
   "RELEASE",
 ];
 
+const FORBIDDEN_SENSITIVE_TABLES = [
+  "app_users",
+  "app_preferences",
+  "sqlite_master",
+  "sqlite_schema",
+];
+
 /**
  * Strips SQL comments and string literals so keyword validation cannot be bypassed
  * or triggered falsely by text inside single-quoted values.
@@ -82,6 +89,17 @@ export function validateReadOnlySql(rawSql: string): SqlValidationResult {
     }
   }
 
+  for (const tbl of FORBIDDEN_SENSITIVE_TABLES) {
+    const tblPattern = new RegExp(`\\b${tbl}\\b`, "i");
+    if (tblPattern.test(scrubbed)) {
+      return {
+        valid: false,
+        cleanedSql: "",
+        error: `Accesso negato alla tabella protetta: ${tbl}.`,
+      };
+    }
+  }
+
   return { valid: true, cleanedSql: trimmed };
 }
 
@@ -111,6 +129,7 @@ const INTERNAL_SYSTEM_TABLES = new Set([
   "order_offline_queue",
   "pending_cloud_operations",
   "offline_outbox",
+  "app_users",
   "app_preferences",
   "ai_chat_sessions",
   "ai_chat_messages",
