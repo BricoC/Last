@@ -46,6 +46,8 @@ import { OutlookImportModal } from "./components/OutlookImportModal";
 import { CreateDdtFromOrderModal } from "./components/CreateDdtFromOrderModal";
 import { QuoteQuickViewModal } from "./components/QuoteQuickViewModal";
 import { PdfPreviewModal } from "./components/PdfPreviewModal";
+import { SyncOrderToDdtModal } from "./components/SyncOrderToDdtModal";
+import { findOrderDdtSyncCandidates } from "./services/orderToDdtSyncService";
 import { DDTQuickViewModal } from "@/features/ddt-studio/components/DDTQuickViewModal";
 
 interface ClientOrdersPageProps {
@@ -148,6 +150,7 @@ export const ClientOrdersPage: React.FC<ClientOrdersPageProps> = () => {
 
   const [isImportOpen, setIsImportOpen] = useState(false);
   const [isOutlookOpen, setIsOutlookOpen] = useState(false);
+  const [isSyncOrderDdtOpen, setIsSyncOrderDdtOpen] = useState(false);
   const [quickViewDdtId, setQuickViewDdtId] = useState<string | null>(null);
   const [quickViewQuoteId, setQuickViewQuoteId] = useState<string | null>(null);
   const [createDdtOrder, setCreateDdtOrder] = useState<ClientOrder | null>(null);
@@ -188,6 +191,11 @@ export const ClientOrdersPage: React.FC<ClientOrdersPageProps> = () => {
     window.addEventListener("last:client-orders-updated", onUpdated);
     return () => window.removeEventListener("last:client-orders-updated", onUpdated);
   }, [loadData]);
+
+  const syncOrderDdtCandidates = useMemo(
+    () => findOrderDdtSyncCandidates(orders, ddtMatches),
+    [orders, ddtMatches]
+  );
 
   const uniqueClients = useMemo(() => {
     const set = new Set<string>();
@@ -451,6 +459,21 @@ export const ClientOrdersPage: React.FC<ClientOrdersPageProps> = () => {
           >
             <FileUp className="h-3.5 w-3.5" />
             Importa PDF Ordini
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setIsSyncOrderDdtOpen(true)}
+            className="flex items-center gap-1.5 rounded-lg border border-amber-500/40 bg-amber-500/15 px-3 py-1.5 text-xs font-semibold text-amber-200 hover:bg-amber-500/25 cursor-pointer"
+            title="Controlla i DDT collegati senza numero d'ordine e apri il resoconto prima di aggiornare"
+          >
+            <Link2 className="h-3.5 w-3.5 text-amber-400" />
+            Associa DDT a N° Ordine
+            {syncOrderDdtCandidates.length > 0 && (
+              <span className="rounded-full bg-amber-500 px-1.5 py-0.2 text-[10px] font-bold text-slate-950">
+                {syncOrderDdtCandidates.length}
+              </span>
+            )}
           </button>
 
           <button
@@ -1138,6 +1161,13 @@ export const ClientOrdersPage: React.FC<ClientOrdersPageProps> = () => {
           </div>
         </div>
       )}
+      <SyncOrderToDdtModal
+        open={isSyncOrderDdtOpen}
+        candidates={syncOrderDdtCandidates}
+        ddtMatches={ddtMatches}
+        onClose={() => setIsSyncOrderDdtOpen(false)}
+        onCompleted={loadData}
+      />
     </div>
   );
 };

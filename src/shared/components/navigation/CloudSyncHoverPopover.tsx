@@ -19,6 +19,7 @@ interface CloudSyncHoverPopoverProps {
   status: CloudSyncStatusInfo | null;
   isLoading: boolean;
   isSyncing: boolean;
+  currentTimeLabel?: string;
   onRefreshStatus: () => void;
   onExecuteSync: () => void;
 }
@@ -27,6 +28,7 @@ export const CloudSyncHoverPopover: React.FC<CloudSyncHoverPopoverProps> = ({
   status,
   isLoading,
   isSyncing,
+  currentTimeLabel,
   onRefreshStatus,
   onExecuteSync,
 }) => {
@@ -71,6 +73,11 @@ export const CloudSyncHoverPopover: React.FC<CloudSyncHoverPopoverProps> = ({
         <div className="flex items-center gap-2 font-bold text-slate-200">
           <Cloud className="w-4 h-4 text-emerald-400" />
           <span className="text-sm">Stato Sincronizzazione Supabase</span>
+          {currentTimeLabel && (
+            <span className="ml-1 rounded bg-slate-800 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-slate-300 border border-slate-700">
+              {currentTimeLabel}
+            </span>
+          )}
         </div>
         <button
           type="button"

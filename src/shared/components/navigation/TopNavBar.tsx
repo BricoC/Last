@@ -22,6 +22,7 @@ import {
   RefreshCw,
   X,
   Database,
+  Clock,
 } from "lucide-react";
 import { cn } from "@/shared/utils/cn";
 import { useAppUpdaterStore } from "@/shared/stores/useAppUpdaterStore";
@@ -951,6 +952,20 @@ export const TopNavBar: React.FC = () => {
           </button>
         </div>
 
+        {/* Orologio tra divisore | e versione */}
+        <div
+          className="hidden sm:flex items-center gap-1 px-2 py-0.5 rounded-md bg-[var(--background)]/70 border border-[var(--border)]/80 text-[11px] font-mono font-semibold text-[var(--foreground)] select-none"
+          title={new Date().toLocaleDateString("it-IT", {
+            weekday: "long",
+            day: "numeric",
+            month: "long",
+            year: "numeric",
+          })}
+        >
+          <Clock className="w-3 h-3 text-sky-400" />
+          <span>{currentClockTime}</span>
+        </div>
+
         {/* Versione del programma e Popover Aggiornamento su Hover */}
         <div
           className="relative flex items-center"
@@ -1088,42 +1103,42 @@ export const TopNavBar: React.FC = () => {
             aria-expanded={sessionEmail ? undefined : showCloudLogin}
             disabled={isSyncing}
             className={cn(
-              "flex items-center space-x-1.5 px-2.5 py-1 rounded-md text-[11px] font-semibold border transition-all",
-              sessionEmail ? "cursor-default" : "cursor-pointer",
+              "flex items-center space-x-1.5 py-1 rounded-md text-[11px] font-semibold border transition-all",
+              sessionEmail ? "px-2 cursor-default" : "px-2.5 cursor-pointer",
               isSyncing
                 ? "bg-amber-500/15 border-amber-500/40 text-amber-300"
-                : gapWarning
-                ? "bg-amber-500/15 border-amber-500/40 text-amber-300 hover:bg-amber-500/25"
-                : cloudStatus?.error || cloudStatus?.hasPendingRemoteChanges || cloudStatus?.hasPendingLocalChanges
+                : gapWarning || cloudStatus?.error
+                ? "bg-rose-500/15 border-rose-500/40 text-rose-300 hover:bg-rose-500/25"
+                : cloudStatus?.hasPendingRemoteChanges || cloudStatus?.hasPendingLocalChanges
                 ? "bg-amber-500/20 border-amber-500/50 text-amber-300 hover:bg-amber-500/30"
                 : lastSyncTime || sessionEmail
                 ? "bg-emerald-500/15 border-emerald-500/30 text-emerald-400 hover:bg-emerald-500/25"
                 : "bg-[var(--background)] border-[var(--border)] text-[var(--muted-foreground)] hover:text-[var(--foreground)]"
             )}
-            title="Stato Cloud Supabase (Passa sopra con il mouse per i dettagli e per sincronizzare dal tasto verde)"
+            title={
+              !sessionEmail
+                ? "Accedi al Cloud Supabase"
+                : isSyncing
+                ? "Sync in corso..."
+                : gapWarning || cloudStatus?.error
+                ? "Cloud: verifica incompleta / attenzione"
+                : cloudStatus?.hasPendingRemoteChanges
+                ? "Cloud: Nuovi dati!"
+                : cloudStatus?.hasPendingLocalChanges
+                ? "Cloud: Dati da inviare"
+                : `Cloud allineato (${currentClockTime})`
+            }
           >
             {isSyncing ? (
               <Loader2 className="w-3.5 h-3.5 animate-spin text-amber-400" />
             ) : gapWarning || cloudStatus?.error ? (
-              <AlertTriangle className="w-3.5 h-3.5 text-amber-400" />
+              <Cloud className="w-3.5 h-3.5 text-rose-400" />
             ) : cloudStatus?.hasPendingRemoteChanges || cloudStatus?.hasPendingLocalChanges ? (
               <Cloud className="w-3.5 h-3.5 text-amber-400" />
             ) : (
               <Cloud className="w-3.5 h-3.5 text-emerald-400" />
             )}
-            <span>
-              {!sessionEmail
-                ? "Accedi al Cloud"
-                : isSyncing
-                ? "Sync in corso..."
-                : cloudStatus?.error
-                ? "Cloud: verifica incompleta"
-                : cloudStatus?.hasPendingRemoteChanges
-                ? "Cloud: Nuovi dati!"
-                : cloudStatus?.hasPendingLocalChanges
-                ? "Cloud: Dati da inviare"
-                : `Cloud: ${currentClockTime}`}
-            </span>
+            {!sessionEmail && <span>Accedi al Cloud</span>}
           </button>
 
           {/* Hover Popover: Dettaglio ultimo scaricamento locale vs effettivo aggiornamento Supabase */}
@@ -1137,6 +1152,7 @@ export const TopNavBar: React.FC = () => {
               status={cloudStatus}
               isLoading={isCheckingCloudStatus}
               isSyncing={isSyncing}
+              currentTimeLabel={currentClockTime}
               onRefreshStatus={() => void fetchCloudStatus(true)}
               onExecuteSync={() => void handleManualSync()}
             />
