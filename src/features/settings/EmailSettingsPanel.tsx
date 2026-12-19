@@ -330,6 +330,29 @@ export const EmailSettingsPanel: React.FC = () => {
               />
             </div>
           </div>
+
+          <div className="pt-2 border-t border-[var(--border)]">
+            <div className="flex items-center gap-1.5 mb-2">
+              <Briefcase className="w-3.5 h-3.5 text-sky-400" />
+              <span className="text-xs font-semibold text-[var(--foreground)] uppercase tracking-wider">
+                Ufficio Paghe / Presenze Dipendenti
+              </span>
+            </div>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <EmailField
+                label="Email Paghe / Presenze (A / TO)"
+                value={values.payroll_to}
+                placeholder="es. paghe@studio.it"
+                onChange={(val) => handleChange("payroll_to", val)}
+              />
+              <EmailField
+                label="Email Paghe / Presenze (CC)"
+                value={values.payroll_cc}
+                placeholder="es. copia-paghe@studio.it"
+                onChange={(val) => handleChange("payroll_cc", val)}
+              />
+            </div>
+          </div>
         </div>
       </section>
     </div>

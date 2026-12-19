@@ -26,6 +26,7 @@ import { migrateEmailSettingsSchemaV20 } from "./migrations/emailSettingsSchema"
 import { migrateQuoteTrashSchemaV21 } from "./migrations/quoteTrashSchema";
 import { migrateCustomerPriceListUpgradeV22 } from "./migrations/customerPriceListSchema";
 import { migrateNotesSchemaV23, migrateNotesSchemaV24 } from "./migrations/notesSchema";
+import { migrateAttendanceSchemaV54 } from "./migrations/attendanceSchema";
 import { migrateTrashSchemaV25 } from "./migrations/trashSchema";
 import { migrateQuoteFavoritesSchemaV26 } from "./migrations/quoteFavoritesSchema";
 import { migrateSupplierPriceListsSchemaV27 } from "./migrations/supplierPriceListsSchema";
@@ -719,6 +720,19 @@ const MIGRATIONS: Migration[] = [
     name: "add_delivery_source_to_client_order_items_v53",
     up: async (db) => {
       await db.addColumnIfMissing("client_order_items", "delivery_source", "TEXT DEFAULT ''");
+    },
+  },
+  {
+    version: 54,
+    name: "create_attendance_tables_v54",
+    up: migrateAttendanceSchemaV54,
+  },
+  {
+    version: 55,
+    name: "add_payroll_email_to_email_settings_v55",
+    up: async (db) => {
+      await db.addColumnIfMissing("email_settings", "payroll_to", "TEXT NOT NULL DEFAULT ''");
+      await db.addColumnIfMissing("email_settings", "payroll_cc", "TEXT NOT NULL DEFAULT ''");
     },
   },
 ];

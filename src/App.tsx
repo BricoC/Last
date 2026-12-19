@@ -33,6 +33,7 @@ const OrderManagerPage = lazy(() => import("@/features/orders/OrderManagerPage")
 const ClientOrdersHubPage = lazy(() => import("@/features/client-orders/ClientOrdersHubPage").then((module) => ({ default: module.ClientOrdersHubPage })));
 const OffersPage = lazy(() => import("@/features/offers/OffersPage").then((module) => ({ default: module.OffersPage })));
 const NotesPage = lazy(() => import("@/features/notes/NotesPage").then((module) => ({ default: module.NotesPage })));
+const AttendancePage = lazy(() => import("@/features/attendance/AttendancePage").then((module) => ({ default: module.AttendancePage })));
 const AiAssistantPage = lazy(() => import("@/features/ai-assistant/AiAssistantPage").then((module) => ({ default: module.AiAssistantPage })));
 const AiAssistantGlobalPopup = lazy(() => import("@/features/ai-assistant/components/AiAssistantGlobalPopup").then((module) => ({ default: module.AiAssistantGlobalPopup })));
 const SupplierPriceListPage = lazy(() => import("@/features/supplier-price-lists/SupplierPriceListPage").then((module) => ({ default: module.SupplierPriceListPage })));
@@ -554,6 +555,8 @@ export function App() {
         return renderLazyPage(<OffersPage windowId={windowId} />);
       case "notes":
         return renderLazyPage(<NotesPage windowId={windowId} />);
+      case "attendance":
+        return renderLazyPage(<AttendancePage />);
       case "ai-assistant":
         return renderLazyPage(<AiAssistantPage />);
       case "supplier-price-lists":

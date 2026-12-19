@@ -261,6 +261,25 @@ export const ALL_TOPBAR_NAV_MODULES: NavModule[] = [
       </svg>
     ),
   },
+  {
+    id: "attendance",
+    title: "Presenze",
+    componentId: "attendance",
+    accentColor: "#38bdf8",
+    icon: (
+      <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+        <rect x="3" y="4" width="18" height="17" rx="3" fill="#0ea5e9" />
+        <rect x="3" y="4" width="18" height="5" rx="2" fill="#38bdf8" />
+        <rect x="7" y="2" width="2" height="4" rx="1" fill="#e0f2fe" />
+        <rect x="15" y="2" width="2" height="4" rx="1" fill="#e0f2fe" />
+        <circle cx="8" cy="13" r="1.4" fill="#e0f2fe" />
+        <circle cx="12" cy="13" r="1.4" fill="#e0f2fe" />
+        <circle cx="16" cy="13" r="1.4" fill="#fde047" />
+        <circle cx="8" cy="17" r="1.4" fill="#e0f2fe" />
+        <circle cx="12" cy="17" r="1.4" fill="#6ee7b7" />
+      </svg>
+    ),
+  },
 ];
 
 export const TopNavBar: React.FC = () => {
@@ -658,7 +677,7 @@ export const TopNavBar: React.FC = () => {
     return list;
   }, [userOrder]);
 
-  const TOPBAR_DROPDOWN_IDS = new Set(["notes", "supplier-price-lists", "clients"]);
+  const TOPBAR_DROPDOWN_IDS = new Set(["notes", "supplier-price-lists", "clients", "attendance"]);
 
   const sortByEffectiveOrder = (a: NavModule, b: NavModule) => {
     const idxA = effectiveOrder.indexOf(a.id);
@@ -871,7 +890,7 @@ export const TopNavBar: React.FC = () => {
                   ? "bg-[var(--background)]/50 text-[var(--foreground)] border-[var(--border)]"
                   : "bg-transparent text-[var(--muted-foreground)] border-transparent hover:bg-[var(--background)] hover:text-[var(--foreground)]"
               )}
-              title="Note, Listini Fornitori e Clienti"
+              title="Note, Listini Fornitori, Clienti e Presenze"
             >
               <FolderKanban className="w-3.5 h-3.5 text-sky-400" />
               <span>Altro</span>

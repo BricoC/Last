@@ -18,6 +18,7 @@ export const ALL_APP_PAGE_MODULES: AppPageModule[] = [
   { id: "clients", title: "Clienti", category: "commerciale" },
   { id: "supplier-price-lists", title: "Listini Fornitori", category: "commerciale" },
   { id: "notes", title: "Note", category: "operativo" },
+  { id: "attendance", title: "Presenze", category: "amministrazione" },
   { id: "ai-assistant", title: "Assistente AI", category: "operativo" },
   { id: "or-numbers", title: "OR Numbers", category: "operativo" },
   { id: "ddt-list", title: "DDT List", category: "archivio" },
@@ -47,6 +48,7 @@ export const DEFAULT_TOPBAR_ORDER: string[] = [
   "clients",
   "supplier-price-lists",
   "notes",
+  "attendance",
 ];
 
 export function isPageAllowedForUser(user: AppUser | null | undefined, pageId: string): boolean {

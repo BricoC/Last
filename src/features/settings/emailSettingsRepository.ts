@@ -13,6 +13,8 @@ export interface EmailSettings {
   bank_cc: string;
   accountant_to: string;
   accountant_cc: string;
+  payroll_to: string;
+  payroll_cc: string;
 }
 
 export type EmailSettingsInput = EmailSettings;
@@ -30,6 +32,8 @@ export const DEFAULT_EMAIL_SETTINGS: EmailSettings = {
   bank_cc: "",
   accountant_to: "",
   accountant_cc: "",
+  payroll_to: "",
+  payroll_cc: "",
 };
 
 export const getSupabaseCredentials = createCachedSupabaseConfigLoader("emailSettingsRepository");
@@ -58,6 +62,8 @@ export async function pushEmailSettingsToSupabase(
       bank_cc: input.bank_cc.trim(),
       accountant_to: input.accountant_to.trim(),
       accountant_cc: input.accountant_cc.trim(),
+      payroll_to: input.payroll_to.trim(),
+      payroll_cc: input.payroll_cc.trim(),
       updated_at: updatedAt,
       updated_by: "system",
     };
@@ -133,6 +139,8 @@ export async function pullEmailSettingsFromSupabase(requireCloud = false): Promi
         bank_cc: r.bank_cc ?? "",
         accountant_to: r.accountant_to ?? "",
         accountant_cc: r.accountant_cc ?? "",
+        payroll_to: r.payroll_to ?? "",
+        payroll_cc: r.payroll_cc ?? "",
       };
 
       // Aggiorna copia locale SQLite solo se non esistono modifiche locali pendenti
@@ -150,9 +158,9 @@ export async function pullEmailSettingsFromSupabase(requireCloud = false): Promi
         `INSERT INTO email_settings (
           id, carrara_to, carrara_cc, wepa_salanetti_to, wepa_salanetti_cc,
           wepa_ralletta_to, wepa_ralletta_cc, bank_to, bank_cc,
-          accountant_to, accountant_cc,
+          accountant_to, accountant_cc, payroll_to, payroll_cc,
           created_at, updated_at, updated_by, deleted_at, sync_status
-        ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$12,'supabase',NULL,'synced')
+        ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$14,'supabase',NULL,'synced')
         ON CONFLICT(id) DO UPDATE SET
           carrara_to = excluded.carrara_to,
           carrara_cc = excluded.carrara_cc,
@@ -164,6 +172,8 @@ export async function pullEmailSettingsFromSupabase(requireCloud = false): Promi
           bank_cc = excluded.bank_cc,
           accountant_to = excluded.accountant_to,
           accountant_cc = excluded.accountant_cc,
+          payroll_to = excluded.payroll_to,
+          payroll_cc = excluded.payroll_cc,
           updated_at = excluded.updated_at,
           updated_by = excluded.updated_by,
           deleted_at = NULL,
@@ -181,6 +191,8 @@ export async function pullEmailSettingsFromSupabase(requireCloud = false): Promi
           parsed.bank_cc,
           parsed.accountant_to,
           parsed.accountant_cc,
+          parsed.payroll_to,
+          parsed.payroll_cc,
           now,
         ]
       );
@@ -219,6 +231,8 @@ export async function getEmailSettings(): Promise<EmailSettings> {
         bank_cc: r.bank_cc ?? DEFAULT_EMAIL_SETTINGS.bank_cc,
         accountant_to: r.accountant_to ?? DEFAULT_EMAIL_SETTINGS.accountant_to,
         accountant_cc: r.accountant_cc ?? "",
+        payroll_to: r.payroll_to ?? "",
+        payroll_cc: r.payroll_cc ?? "",
       };
     }
   } catch (err) {
@@ -242,9 +256,9 @@ export async function saveEmailSettings(input: EmailSettingsInput): Promise<Save
     `INSERT INTO email_settings (
       id, carrara_to, carrara_cc, wepa_salanetti_to, wepa_salanetti_cc,
       wepa_ralletta_to, wepa_ralletta_cc, bank_to, bank_cc,
-      accountant_to, accountant_cc,
+      accountant_to, accountant_cc, payroll_to, payroll_cc,
       created_at, updated_at, updated_by, deleted_at, sync_status
-    ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$12,'system',NULL,'pending')
+    ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$14,'system',NULL,'pending')
     ON CONFLICT(id) DO UPDATE SET
       carrara_to = excluded.carrara_to,
       carrara_cc = excluded.carrara_cc,
@@ -256,6 +270,8 @@ export async function saveEmailSettings(input: EmailSettingsInput): Promise<Save
       bank_cc = excluded.bank_cc,
       accountant_to = excluded.accountant_to,
       accountant_cc = excluded.accountant_cc,
+      payroll_to = excluded.payroll_to,
+      payroll_cc = excluded.payroll_cc,
       updated_at = excluded.updated_at,
       updated_by = excluded.updated_by,
       deleted_at = NULL,
@@ -272,6 +288,8 @@ export async function saveEmailSettings(input: EmailSettingsInput): Promise<Save
       input.bank_cc.trim(),
       input.accountant_to.trim(),
       input.accountant_cc.trim(),
+      input.payroll_to.trim(),
+      input.payroll_cc.trim(),
       now,
     ]
   );
@@ -301,5 +319,7 @@ export async function retryPendingEmailSettings(): Promise<boolean> {
     bank_cc: r.bank_cc ?? "",
     accountant_to: r.accountant_to ?? "",
     accountant_cc: r.accountant_cc ?? "",
+    payroll_to: r.payroll_to ?? "",
+    payroll_cc: r.payroll_cc ?? "",
   }, r.updated_at);
 }

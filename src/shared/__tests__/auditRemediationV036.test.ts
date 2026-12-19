@@ -290,6 +290,8 @@ describe("Audit Remediation v0.3.6 (AUD-01 .. AUD-07, AUD-10)", () => {
       bank_cc: "",
       accountant_to: "",
       accountant_cc: "",
+      payroll_to: "",
+      payroll_cc: "",
     });
     mockSupabaseFetch.mockResolvedValueOnce(
       new Response(JSON.stringify([{ id: "email_config", carrara_to: "vecchia@carrara.test" }]), { status: 200 })
