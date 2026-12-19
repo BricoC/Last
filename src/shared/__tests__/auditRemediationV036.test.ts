@@ -131,6 +131,8 @@ describe("Audit Remediation v0.3.6 (AUD-01 .. AUD-07, AUD-10)", () => {
         bank_cc TEXT NOT NULL DEFAULT '',
         accountant_to TEXT NOT NULL DEFAULT '',
         accountant_cc TEXT NOT NULL DEFAULT '',
+        payroll_to TEXT NOT NULL DEFAULT '',
+        payroll_cc TEXT NOT NULL DEFAULT '',
         created_at TEXT NOT NULL,
         updated_at TEXT NOT NULL,
         updated_by TEXT NOT NULL,
