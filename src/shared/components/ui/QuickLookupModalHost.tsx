@@ -48,9 +48,32 @@ export function QuickLookupModalHost({
   // Chiusura LIFO con Esc (eventuali sotto-modali interni si chiudono prima)
   useEscClose(activeKey !== null, onClose);
 
-  // Isola le scorciatoie delle pagine sottostanti mentre il popup di consultazione è aperto
+  // Isola le scorciatoie delle pagine sottostanti e mette subito il focus sulla ricerca
   useEffect(() => {
     if (!activeKey) return;
+
+    const focusSearchInput = (): boolean => {
+      const activePanel = modalRef.current?.querySelector<HTMLElement>(
+        '[data-quick-lookup-active="true"]'
+      );
+      const searchInput = activePanel?.querySelector<HTMLInputElement>(
+        'input[type="text"], input[type="search"], input:not([type])'
+      );
+      if (!searchInput) return false;
+      searchInput.focus();
+      searchInput.select();
+      return document.activeElement === searchInput;
+    };
+
+    const rafId = requestAnimationFrame(() => {
+      focusSearchInput();
+    });
+    const t1 = window.setTimeout(() => {
+      focusSearchInput();
+    }, 60);
+    const t2 = window.setTimeout(() => {
+      focusSearchInput();
+    }, 220);
 
     const handleCaptureKeyDown = (e: KeyboardEvent) => {
       if (e.key === "F1" || e.key === "F2" || e.key === "F3") {
@@ -61,15 +84,17 @@ export function QuickLookupModalHost({
       if (e.key === "F4") {
         e.preventDefault();
         e.stopPropagation();
-        const activePanel = modalRef.current?.querySelector<HTMLElement>('[data-quick-lookup-active="true"]');
-        const searchInput = activePanel?.querySelector<HTMLInputElement>("input");
-        searchInput?.focus();
-        searchInput?.select();
+        focusSearchInput();
       }
     };
 
     window.addEventListener("keydown", handleCaptureKeyDown, true);
-    return () => window.removeEventListener("keydown", handleCaptureKeyDown, true);
+    return () => {
+      cancelAnimationFrame(rafId);
+      window.clearTimeout(t1);
+      window.clearTimeout(t2);
+      window.removeEventListener("keydown", handleCaptureKeyDown, true);
+    };
   }, [activeKey]);
 
   const meta = activeKey ? MODAL_META[activeKey] : null;

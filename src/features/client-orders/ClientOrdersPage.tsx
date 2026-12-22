@@ -17,6 +17,8 @@ import {
   Link2,
   X,
   StickyNote,
+  Sparkles,
+  Loader2,
 } from "lucide-react";
 import { useEscClose } from "@/shared/hooks/useEscClose";
 import type {
@@ -43,11 +45,17 @@ import {
 import { deleteClientOrderPdfCopy } from "./services/outlookOrdersService";
 import { PdfImportModal } from "./components/PdfImportModal";
 import { OutlookImportModal } from "./components/OutlookImportModal";
+import { AutoOutlookDaysModal } from "./components/AutoOutlookDaysModal";
+import { PendingAutoOrdersPanel } from "./components/PendingAutoOrdersPanel";
+import { useClientOrderImportStore } from "./stores/useClientOrderImportStore";
 import { CreateDdtFromOrderModal } from "./components/CreateDdtFromOrderModal";
 import { QuoteQuickViewModal } from "./components/QuoteQuickViewModal";
 import { PdfPreviewModal } from "./components/PdfPreviewModal";
 import { SyncOrderToDdtModal } from "./components/SyncOrderToDdtModal";
-import { findOrderDdtSyncCandidates } from "./services/orderToDdtSyncService";
+import {
+  findOrderDdtSyncCandidates,
+  loadKeptOrderDdtRefs,
+} from "./services/orderToDdtSyncService";
 import { DDTQuickViewModal } from "@/features/ddt-studio/components/DDTQuickViewModal";
 
 interface ClientOrdersPageProps {
@@ -150,7 +158,13 @@ export const ClientOrdersPage: React.FC<ClientOrdersPageProps> = () => {
 
   const [isImportOpen, setIsImportOpen] = useState(false);
   const [isOutlookOpen, setIsOutlookOpen] = useState(false);
+  const [isAutoOutlookOpen, setIsAutoOutlookOpen] = useState(false);
   const [isSyncOrderDdtOpen, setIsSyncOrderDdtOpen] = useState(false);
+  const autoIsRunning = useClientOrderImportStore((s) => s.autoIsRunning);
+  const startAutoOutlook = useClientOrderImportStore((s) => s.startAutoOutlook);
+  const pendingAutoOrdersCount = useClientOrderImportStore(
+    (s) => s.pendingAutoOrders.length
+  );
   const [quickViewDdtId, setQuickViewDdtId] = useState<string | null>(null);
   const [quickViewQuoteId, setQuickViewQuoteId] = useState<string | null>(null);
   const [createDdtOrder, setCreateDdtOrder] = useState<ClientOrder | null>(null);
@@ -193,7 +207,7 @@ export const ClientOrdersPage: React.FC<ClientOrdersPageProps> = () => {
   }, [loadData]);
 
   const syncOrderDdtCandidates = useMemo(
-    () => findOrderDdtSyncCandidates(orders, ddtMatches),
+    () => findOrderDdtSyncCandidates(orders, ddtMatches, loadKeptOrderDdtRefs()),
     [orders, ddtMatches]
   );
 
@@ -445,6 +459,21 @@ export const ClientOrdersPage: React.FC<ClientOrdersPageProps> = () => {
         <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
+            disabled={autoIsRunning}
+            onClick={() => setIsAutoOutlookOpen(true)}
+            className="flex items-center gap-1.5 rounded-lg border border-emerald-500/40 bg-emerald-600/90 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-emerald-500 disabled:opacity-60 cursor-pointer"
+            title="Controlla Outlook in background e metti gli ordini trovati in attesa di conferma"
+          >
+            {autoIsRunning ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            ) : (
+              <Sparkles className="h-3.5 w-3.5" />
+            )}
+            Auto Outlook
+          </button>
+
+          <button
+            type="button"
             onClick={() => setIsOutlookOpen(true)}
             className="flex items-center gap-1.5 rounded-lg bg-sky-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-sky-500 cursor-pointer"
           >
@@ -625,20 +654,26 @@ export const ClientOrdersPage: React.FC<ClientOrdersPageProps> = () => {
 
       {/* Lista Ordini */}
       <div className="flex-1 overflow-y-auto p-5 space-y-2.5">
+        <PendingAutoOrdersPanel
+          onConfirmedNotice={(msg) => setNotice(msg)}
+        />
+
         {!loading && filteredOrders.length === 0 ? (
-          <div className="flex flex-col items-center justify-center rounded-xl border border-dashed border-[var(--border)] py-14 text-center">
-            <Truck className="h-10 w-10 text-[var(--muted-foreground)]/50 mb-3" />
-            <p className="text-sm font-semibold">
-              {viewTab === "active"
-                ? "Nessun ordine da consegnare"
-                : "Nessun ordine completato"}
-            </p>
-            <p className="mt-1 max-w-md text-xs text-[var(--muted-foreground)]">
-              {viewTab === "active"
-                ? 'Clicca su "Importa PDF Ordini" per caricare nuovi ordini dei clienti.'
-                : "Gli ordini completati appariranno automaticamente qui."}
-            </p>
-          </div>
+          pendingAutoOrdersCount === 0 ? (
+            <div className="flex flex-col items-center justify-center rounded-xl border border-dashed border-[var(--border)] py-14 text-center">
+              <Truck className="h-10 w-10 text-[var(--muted-foreground)]/50 mb-3" />
+              <p className="text-sm font-semibold">
+                {viewTab === "active"
+                  ? "Nessun ordine da consegnare"
+                  : "Nessun ordine completato"}
+              </p>
+              <p className="mt-1 max-w-md text-xs text-[var(--muted-foreground)]">
+                {viewTab === "active"
+                  ? 'Clicca su "Importa PDF Ordini" per caricare nuovi ordini dei clienti.'
+                  : "Gli ordini completati appariranno automaticamente qui."}
+              </p>
+            </div>
+          ) : null
         ) : (
           filteredOrders.map((order) => {
             const isExpanded = hasSearch || expandedId === order.id;
@@ -1167,6 +1202,12 @@ export const ClientOrdersPage: React.FC<ClientOrdersPageProps> = () => {
         ddtMatches={ddtMatches}
         onClose={() => setIsSyncOrderDdtOpen(false)}
         onCompleted={loadData}
+      />
+
+      <AutoOutlookDaysModal
+        open={isAutoOutlookOpen}
+        onClose={() => setIsAutoOutlookOpen(false)}
+        onStart={(days) => startAutoOutlook(days)}
       />
     </div>
   );

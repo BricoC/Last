@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import type { ExtractedClientOrder } from "../types/clientOrder";
 import { extractClientOrderFromPdfBase64 } from "../services/clientOrderPdfParser";
 import {
   findDuplicateClientOrder,
@@ -6,8 +7,26 @@ import {
 } from "../services/clientOrdersRepository";
 import {
   applyOutlookCategory,
+  classifyOutlookPdfCandidate,
+  computeBase64Hash,
+  getIgnoredOutlookKeys,
+  getSavedClientDomains,
   saveClientOrderPdfCopy,
+  scanOutlookOrderPdfs,
 } from "../services/outlookOrdersService";
+
+export interface PendingAutoOrder {
+  id: string;
+  filename: string;
+  base64: string;
+  sourceHash: string;
+  outlookEntryId: string;
+  subject: string;
+  senderEmail: string;
+  receivedIso: string;
+  categoryName: string;
+  extracted: ExtractedClientOrder;
+}
 
 export interface BackgroundOrderImportJob {
   id: string;
@@ -40,10 +59,28 @@ interface ClientOrderImportState {
   lastError: string | null;
   results: ImportJobResult[];
   showCompletionModal: boolean;
+  // Auto Outlook (staging + topbar green progress)
+  autoIsRunning: boolean;
+  autoPhase: "idle" | "scanning" | "extracting" | "done" | "error";
+  autoProgress: number;
+  autoProcessed: number;
+  autoTotal: number;
+  autoCurrentFilename: string;
+  autoFinishedUnseen: boolean;
+  autoLastSummary: string | null;
+  autoLastError: string | null;
+  autoConfirmingIds: string[];
+  pendingAutoOrders: PendingAutoOrder[];
   enqueueImports: (
     jobs: BackgroundOrderImportJob[],
     options?: { applyCategory?: boolean; categoryName?: string }
   ) => void;
+  startAutoOutlook: (daysBack: number) => void;
+  markAutoSeen: () => void;
+  confirmPendingAutoOrder: (id: string) => Promise<{ ok: boolean; error?: string; duplicate?: boolean }>;
+  confirmAllPendingAutoOrders: () => Promise<{ confirmed: number; duplicates: number; errors: number }>;
+  discardPendingAutoOrder: (id: string) => void;
+  discardAllPendingAutoOrders: () => void;
   openCompletionModal: () => void;
   closeCompletionModal: () => void;
   clearBanner: () => void;
@@ -69,6 +106,311 @@ export const useClientOrderImportStore = create<ClientOrderImportState>((set, ge
   lastError: null,
   results: [],
   showCompletionModal: false,
+
+  autoIsRunning: false,
+  autoPhase: "idle",
+  autoProgress: 0,
+  autoProcessed: 0,
+  autoTotal: 0,
+  autoCurrentFilename: "",
+  autoFinishedUnseen: false,
+  autoLastSummary: null,
+  autoLastError: null,
+  autoConfirmingIds: [],
+  pendingAutoOrders: [],
+
+  markAutoSeen: () =>
+    set((s) =>
+      s.autoFinishedUnseen || s.autoPhase === "done" || s.autoPhase === "error"
+        ? {
+            autoFinishedUnseen: false,
+            autoProgress: s.autoIsRunning ? s.autoProgress : 0,
+            autoPhase: s.autoIsRunning ? s.autoPhase : "idle",
+          }
+        : s
+    ),
+
+  discardPendingAutoOrder: (id) =>
+    set((s) => ({
+      pendingAutoOrders: s.pendingAutoOrders.filter((p) => p.id !== id),
+    })),
+
+  discardAllPendingAutoOrders: () =>
+    set({
+      pendingAutoOrders: [],
+      autoLastSummary: null,
+    }),
+
+  confirmPendingAutoOrder: async (id) => {
+    const item = get().pendingAutoOrders.find((p) => p.id === id);
+    if (!item) return { ok: false, error: "Ordine in attesa non trovato." };
+
+    set((s) => ({
+      autoConfirmingIds: s.autoConfirmingIds.includes(id)
+        ? s.autoConfirmingIds
+        : [...s.autoConfirmingIds, id],
+    }));
+
+    try {
+      const dup = await findDuplicateClientOrder({
+        sourceHash: item.sourceHash,
+        orderNumber: item.extracted.orderNumber,
+        clientName: item.extracted.clientName,
+      });
+
+      if (dup) {
+        if (item.outlookEntryId) {
+          try {
+            await applyOutlookCategory([item.outlookEntryId], item.categoryName, 4);
+          } catch (err) {
+            console.warn("[AutoOutlook] Errore categoria su duplicato:", err);
+          }
+        }
+        set((s) => ({
+          pendingAutoOrders: s.pendingAutoOrders.filter((p) => p.id !== id),
+          autoConfirmingIds: s.autoConfirmingIds.filter((x) => x !== id),
+        }));
+        return { ok: true, duplicate: true };
+      }
+
+      await saveClientOrderFromExtraction({
+        extracted: item.extracted,
+        sourceFilename: item.filename,
+        sourceHash: item.sourceHash,
+      });
+      await saveClientOrderPdfCopy(item.sourceHash, item.filename, item.base64);
+
+      if (item.outlookEntryId) {
+        try {
+          await applyOutlookCategory([item.outlookEntryId], item.categoryName, 4);
+        } catch (err) {
+          console.warn("[AutoOutlook] Errore applicazione categoria:", err);
+        }
+      }
+
+      set((s) => ({
+        pendingAutoOrders: s.pendingAutoOrders.filter((p) => p.id !== id),
+        autoConfirmingIds: s.autoConfirmingIds.filter((x) => x !== id),
+      }));
+
+      if (typeof window !== "undefined") {
+        window.dispatchEvent(new CustomEvent("last:client-orders-updated"));
+      }
+      return { ok: true };
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      set((s) => ({
+        autoConfirmingIds: s.autoConfirmingIds.filter((x) => x !== id),
+      }));
+      return { ok: false, error: message };
+    }
+  },
+
+  confirmAllPendingAutoOrders: async () => {
+    const snapshot = [...get().pendingAutoOrders];
+    let confirmed = 0;
+    let duplicates = 0;
+    let errors = 0;
+    for (const item of snapshot) {
+      const res = await get().confirmPendingAutoOrder(item.id);
+      if (res.ok && res.duplicate) duplicates++;
+      else if (res.ok) confirmed++;
+      else errors++;
+    }
+    return { confirmed, duplicates, errors };
+  },
+
+  startAutoOutlook: (daysBack) => {
+    if (get().autoIsRunning) return;
+    const safeDays = Math.max(1, Math.min(365, Math.floor(daysBack) || 1));
+    const categoryName = "Last Import";
+
+    set({
+      autoIsRunning: true,
+      autoPhase: "scanning",
+      autoProgress: 8,
+      autoProcessed: 0,
+      autoTotal: 0,
+      autoCurrentFilename: "Scansione Outlook in corso…",
+      autoFinishedUnseen: false,
+      autoLastSummary: null,
+      autoLastError: null,
+    });
+
+    void (async () => {
+      try {
+        const res = await scanOutlookOrderPdfs(safeDays, "bricoclass@live.it");
+        const allowedDomains = getSavedClientDomains();
+        const ignoredKeys = getIgnoredOutlookKeys();
+        const existingPendingHashes = new Set(
+          get().pendingAutoOrders.map((p) => p.sourceHash)
+        );
+
+        const eligible: Array<{
+          entryId: string;
+          filename: string;
+          base64: string;
+          sourceHash: string;
+          subject: string;
+          senderEmail: string;
+          receivedIso: string;
+        }> = [];
+
+        set({ autoProgress: 18, autoCurrentFilename: "Filtro allegati PDF…" });
+
+        for (const item of res.items) {
+          const sourceHash = await computeBase64Hash(item.base64);
+          const itemKey = `${item.entry_id}::${item.filename}`;
+          const hasCat = item.categories.some(
+            (c) => c.toLowerCase() === categoryName.toLowerCase()
+          );
+          if (hasCat) continue;
+          if (ignoredKeys.has(itemKey) || ignoredKeys.has(sourceHash)) continue;
+          if (existingPendingHashes.has(sourceHash)) continue;
+
+          const dup = await findDuplicateClientOrder({
+            sourceHash,
+            orderNumber: "",
+            clientName: "",
+          });
+          if (dup) continue;
+
+          const classified = classifyOutlookPdfCandidate({
+            senderEmail: item.sender_email,
+            senderName: item.sender_name,
+            subject: item.subject,
+            filename: item.filename,
+            allowedDomains,
+            useDomainFilter: true,
+            useSmartScan: true,
+          });
+          if (classified.classification === "filtered_out") continue;
+
+          existingPendingHashes.add(sourceHash);
+          eligible.push({
+            entryId: item.entry_id,
+            filename: item.filename,
+            base64: item.base64,
+            sourceHash,
+            subject: item.subject,
+            senderEmail: item.sender_email,
+            receivedIso: item.received_iso,
+          });
+        }
+
+        if (eligible.length === 0) {
+          set({
+            autoIsRunning: false,
+            autoPhase: "done",
+            autoProgress: 100,
+            autoProcessed: 0,
+            autoTotal: 0,
+            autoCurrentFilename: "",
+            autoFinishedUnseen: true,
+            autoLastSummary: `Nessun nuovo ordine trovato in Outlook (ultimi ${safeDays}g).`,
+            autoLastError: null,
+          });
+          return;
+        }
+
+        set({
+          autoPhase: "extracting",
+          autoTotal: eligible.length,
+          autoProcessed: 0,
+          autoProgress: 20,
+        });
+
+        let processed = 0;
+        let staged = 0;
+        let duplicates = 0;
+        let errors = 0;
+        let lastError: string | null = null;
+
+        for (const item of eligible) {
+          set({ autoCurrentFilename: item.filename });
+
+          if (processed > 0 && eligible.length > 4) {
+            await new Promise((r) => setTimeout(r, 1500));
+          }
+
+          try {
+            const extracted = await extractClientOrderFromPdfBase64({
+              base64: item.base64,
+              filename: item.filename,
+            });
+
+            const dup = await findDuplicateClientOrder({
+              sourceHash: item.sourceHash,
+              orderNumber: extracted.orderNumber,
+              clientName: extracted.clientName,
+            });
+
+            if (dup) {
+              duplicates++;
+            } else {
+              const newPending: PendingAutoOrder = {
+                id: `auto-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+                filename: item.filename,
+                base64: item.base64,
+                sourceHash: item.sourceHash,
+                outlookEntryId: item.entryId,
+                subject: item.subject,
+                senderEmail: item.senderEmail,
+                receivedIso: item.receivedIso,
+                categoryName,
+                extracted,
+              };
+              set((s) => ({
+                pendingAutoOrders: [newPending, ...s.pendingAutoOrders],
+              }));
+              staged++;
+            }
+          } catch (err) {
+            errors++;
+            lastError = err instanceof Error ? err.message : String(err);
+          }
+
+          processed++;
+          const pct = Math.min(
+            99,
+            Math.round(20 + (processed / eligible.length) * 80)
+          );
+          set({
+            autoProcessed: processed,
+            autoProgress: pct,
+            autoLastError: lastError,
+          });
+        }
+
+        const parts = [
+          staged > 0 ? `Da confermare: ${staged}` : "Nessun nuovo ordine da confermare",
+          duplicates > 0 ? `Già presenti: ${duplicates}` : null,
+          errors > 0 ? `Errori: ${errors}` : null,
+        ].filter(Boolean);
+
+        set({
+          autoIsRunning: false,
+          autoPhase: errors > 0 && staged === 0 ? "error" : "done",
+          autoProgress: 100,
+          autoCurrentFilename: "",
+          autoFinishedUnseen: true,
+          autoLastSummary: parts.join(" • "),
+          autoLastError: lastError,
+        });
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        set({
+          autoIsRunning: false,
+          autoPhase: "error",
+          autoProgress: 100,
+          autoCurrentFilename: "",
+          autoFinishedUnseen: true,
+          autoLastSummary: null,
+          autoLastError: message,
+        });
+      }
+    })();
+  },
 
   openCompletionModal: () => set({ showCompletionModal: true }),
   closeCompletionModal: () => set({ showCompletionModal: false }),

@@ -19,7 +19,6 @@ export const ALL_APP_PAGE_MODULES: AppPageModule[] = [
   { id: "supplier-price-lists", title: "Listini Fornitori", category: "commerciale" },
   { id: "notes", title: "Note", category: "operativo" },
   { id: "attendance", title: "Presenze", category: "amministrazione" },
-  { id: "ai-assistant", title: "Assistente AI", category: "operativo" },
   { id: "or-numbers", title: "OR Numbers", category: "operativo" },
   { id: "ddt-list", title: "DDT List", category: "archivio" },
   { id: "ddt-articles", title: "DDT Articoli", category: "archivio" },
@@ -31,7 +30,6 @@ export const ALL_APP_PAGE_MODULES: AppPageModule[] = [
 export const DEFAULT_ALLOWED_PAGES = ALL_APP_PAGE_MODULES.map((m) => m.id);
 
 export const DEFAULT_TOPBAR_ORDER: string[] = [
-  "ai-assistant",
   "dashboard",
   "ddt-studio",
   "orders",

@@ -102,17 +102,66 @@ export function buildMergedOrderReference(
   const current = String(currentRef || "").trim();
   const addition = String(newPart || "").trim();
   if (!addition) return current;
-  if (!current) return addition;
-  return `${current}, ${addition}`;
+  return addition;
+}
+
+const KEPT_DDT_ORDER_REFS_STORAGE_KEY = "last:kept-ddt-order-refs";
+
+export function loadKeptOrderDdtRefs(): Map<string, string> {
+  const map = new Map<string, string>();
+  if (typeof window === "undefined" || !window.localStorage) return map;
+  try {
+    const raw = window.localStorage.getItem(KEPT_DDT_ORDER_REFS_STORAGE_KEY);
+    if (!raw) return map;
+    const parsed = JSON.parse(raw) as Record<string, string>;
+    if (parsed && typeof parsed === "object") {
+      for (const [k, v] of Object.entries(parsed)) {
+        if (typeof v === "string" && v.trim()) {
+          map.set(k, v.trim());
+        }
+      }
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return map;
+}
+
+export function saveKeptOrderDdtRefs(
+  entries: Array<{ key: string; currentRef: string }>
+): void {
+  if (entries.length === 0) return;
+  if (typeof window === "undefined" || !window.localStorage) return;
+  try {
+    const map = loadKeptOrderDdtRefs();
+    for (const { key, currentRef } of entries) {
+      const trimmed = String(currentRef || "").trim();
+      if (key && trimmed) {
+        map.set(key, trimmed);
+      }
+    }
+    const obj: Record<string, string> = {};
+    for (const [k, v] of map.entries()) {
+      obj[k] = v;
+    }
+    window.localStorage.setItem(
+      KEPT_DDT_ORDER_REFS_STORAGE_KEY,
+      JSON.stringify(obj)
+    );
+  } catch {
+    // ignore storage errors
+  }
 }
 
 /**
  * Individua in memoria (senza scritture) tutte le coppie Ordine -> DDT collegata
- * in cui il numero d'ordine non risulta ancora presente nel riferimento ordine del DDT.
+ * in cui il numero d'ordine non risulta ancora presente nel riferimento ordine del DDT
+ * (escludendo quelle per cui l'utente ha già scelto di mantenere il numero attuale).
  */
 export function findOrderDdtSyncCandidates(
   orders: ClientOrder[],
-  ddtMatches: Map<string, MatchedDdtInfo[]>
+  ddtMatches: Map<string, MatchedDdtInfo[]>,
+  keptRefs?: Map<string, string>
 ): OrderDdtSyncCandidate[] {
   const candidates: OrderDdtSyncCandidate[] = [];
   const seenKeys = new Set<string>();
@@ -133,6 +182,9 @@ export function findOrderDdtSyncCandidates(
         continue;
       }
       const key = `${order.id}::${String(ddt.id)}`;
+      if (keptRefs && keptRefs.get(key) === String(ddt.order_reference || "").trim()) {
+        continue;
+      }
       if (seenKeys.has(key)) continue;
       seenKeys.add(key);
       candidates.push({ order, ddt });

@@ -26,6 +26,7 @@ import {
 } from "lucide-react";
 import { cn } from "@/shared/utils/cn";
 import { useAppUpdaterStore } from "@/shared/stores/useAppUpdaterStore";
+import { useClientOrderImportStore } from "@/features/client-orders/stores/useClientOrderImportStore";
 import {
   cloudSyncStatusService,
   CloudSyncStatusInfo,
@@ -229,21 +230,6 @@ export const ALL_TOPBAR_NAV_MODULES: NavModule[] = [
         <path d="M14 9h4.5l3 3.5V16H14V9z" fill="#fb923c" />
         <circle cx="7" cy="17.5" r="2.2" fill="#fed7aa" />
         <circle cx="17.5" cy="17.5" r="2.2" fill="#fed7aa" />
-      </svg>
-    ),
-  },
-  {
-    id: "ai-assistant",
-    title: "Assistente AI",
-    componentId: "ai-assistant",
-    accentColor: "#8b5cf6",
-    icon: (
-      <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
-        <path
-          d="M12 2l2.1 5.9L20 10l-5.9 2.1L12 18l-2.1-5.9L4 10l5.9-2.1L12 2z"
-          fill="#8b5cf6"
-        />
-        <circle cx="19" cy="19" r="2.2" fill="#c4b5fd" />
       </svg>
     ),
   },
@@ -659,10 +645,6 @@ export const TopNavBar: React.FC = () => {
         }
       }
     }
-    if (!list.includes("ai-assistant")) {
-      const dashIdx = list.indexOf("dashboard");
-      list.splice(dashIdx !== -1 ? dashIdx : 0, 0, "ai-assistant");
-    }
     // Posiziona "Ordini" (client-orders) subito dopo "Archivio DDT"
     const existingClientOrdersIdx = list.indexOf("client-orders");
     if (existingClientOrdersIdx !== -1) {
@@ -695,7 +677,15 @@ export const TopNavBar: React.FC = () => {
     .filter((mod) => TOPBAR_DROPDOWN_IDS.has(mod.id) && isPageAllowedForUser(currentUser, mod.id))
     .sort(sortByEffectiveOrder);
 
+  const autoOrderIsRunning = useClientOrderImportStore((s) => s.autoIsRunning);
+  const autoOrderProgress = useClientOrderImportStore((s) => s.autoProgress);
+  const autoOrderFinishedUnseen = useClientOrderImportStore((s) => s.autoFinishedUnseen);
+  const autoOrderPendingCount = useClientOrderImportStore((s) => s.pendingAutoOrders.length);
+
   const activateModule = (mod: NavModule) => {
+    if (mod.id === "client-orders") {
+      useClientOrderImportStore.getState().markAutoSeen();
+    }
     const matchingWindows = windows.filter(
       (w) => w.componentId === mod.componentId || w.id === mod.id
     );
@@ -803,6 +793,13 @@ export const TopNavBar: React.FC = () => {
             const accent = mod.accentColor ?? "var(--primary)";
             const isDragging = draggedModuleId === mod.id;
             const isOver = dragOverModuleId === mod.id;
+            const isAutoOrdersHighlight =
+              mod.id === "client-orders" && (autoOrderIsRunning || autoOrderFinishedUnseen);
+            const autoFillPct = autoOrderIsRunning
+              ? Math.max(4, Math.min(100, autoOrderProgress))
+              : autoOrderFinishedUnseen
+              ? 100
+              : 0;
 
             return (
               <div
@@ -825,21 +822,50 @@ export const TopNavBar: React.FC = () => {
                     activateModule(mod);
                   }
                 }}
-                title={`${mod.title}${isOpen ? " (Aperto)" : ""} · Trascina per riordinare`}
-                style={isActive ? { borderColor: accent } : undefined}
+                title={`${mod.title}${isOpen ? " (Aperto)" : ""}${
+                  mod.id === "client-orders" && autoOrderIsRunning
+                    ? ` · Auto Outlook ${autoOrderProgress}%`
+                    : mod.id === "client-orders" && autoOrderFinishedUnseen
+                    ? ` · Auto Outlook completato${
+                        autoOrderPendingCount > 0 ? ` (${autoOrderPendingCount} da confermare)` : ""
+                      }`
+                    : ""
+                } · Trascina per riordinare`}
+                style={
+                  isAutoOrdersHighlight
+                    ? { borderColor: "rgba(16, 185, 129, 0.55)" }
+                    : isActive
+                    ? { borderColor: accent }
+                    : undefined
+                }
                 className={cn(
-                  "group relative h-7 px-2 rounded-md flex items-center space-x-1.5 text-xs font-medium transition-all whitespace-nowrap shrink-0 select-none cursor-pointer border",
+                  "group relative h-7 px-2 rounded-md flex items-center space-x-1.5 text-xs font-medium transition-all whitespace-nowrap shrink-0 select-none cursor-pointer border overflow-hidden",
                   isActive
                     ? "bg-[var(--background)] text-[var(--foreground)] shadow-sm font-semibold"
                     : isOpen
                     ? "bg-[var(--background)]/40 text-[var(--foreground)] border-transparent hover:bg-[var(--background)]"
                     : "bg-transparent text-[var(--muted-foreground)] border-transparent hover:bg-[var(--background)] hover:text-[var(--foreground)]",
+                  isAutoOrdersHighlight && "text-emerald-100",
                   isDragging && "opacity-40 border-dashed border-[var(--primary)]",
                   isOver && "border-l-2 border-l-[var(--primary)] bg-[var(--primary)]/10 scale-105"
                 )}
               >
-                {mod.icon}
-                {mod.id !== "ai-assistant" && <span>{mod.title}</span>}
+                {isAutoOrdersHighlight && (
+                  <span
+                    aria-hidden="true"
+                    className={cn(
+                      "pointer-events-none absolute inset-y-0 left-0 transition-all duration-500 ease-out",
+                      autoOrderIsRunning
+                        ? "bg-emerald-500/25"
+                        : "bg-emerald-500/30"
+                    )}
+                    style={{ width: `${autoFillPct}%` }}
+                  />
+                )}
+                <span className="relative z-10 flex items-center space-x-1.5">
+                  {mod.icon}
+                  <span>{mod.title}</span>
+                </span>
                 {matchingWindows.length > 1 && (
                   <span className="px-1 rounded text-[10px] font-bold bg-[var(--primary)]/20 text-[var(--primary)]">
                     {matchingWindows.length}

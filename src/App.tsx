@@ -34,8 +34,6 @@ const ClientOrdersHubPage = lazy(() => import("@/features/client-orders/ClientOr
 const OffersPage = lazy(() => import("@/features/offers/OffersPage").then((module) => ({ default: module.OffersPage })));
 const NotesPage = lazy(() => import("@/features/notes/NotesPage").then((module) => ({ default: module.NotesPage })));
 const AttendancePage = lazy(() => import("@/features/attendance/AttendancePage").then((module) => ({ default: module.AttendancePage })));
-const AiAssistantPage = lazy(() => import("@/features/ai-assistant/AiAssistantPage").then((module) => ({ default: module.AiAssistantPage })));
-const AiAssistantGlobalPopup = lazy(() => import("@/features/ai-assistant/components/AiAssistantGlobalPopup").then((module) => ({ default: module.AiAssistantGlobalPopup })));
 const SupplierPriceListPage = lazy(() => import("@/features/supplier-price-lists/SupplierPriceListPage").then((module) => ({ default: module.SupplierPriceListPage })));
 const DdtBatchExportRunner = lazy(() => import("@/features/ddt-studio/components/DdtBatchExportRunner").then((module) => ({ default: module.DdtBatchExportRunner })));
 const ClientOrderImportRunner = lazy(() => import("@/features/client-orders/components/ClientOrderImportRunner").then((module) => ({ default: module.ClientOrderImportRunner })));
@@ -97,7 +95,6 @@ export function App() {
   } = useUserStore();
 
   const [quickLookupKey, setQuickLookupKey] = useState<QuickLookupKey | null>(null);
-  const [aiPopupOpen, setAiPopupOpen] = useState(false);
   const [quickLookupNotice, setQuickLookupNotice] = useState<string | null>(null);
   const [isReloadConfirmOpen, setIsReloadConfirmOpen] = useState(false);
   const noticeTimerRef = useRef<number | undefined>(undefined);
@@ -151,19 +148,6 @@ export function App() {
     };
 
     const handleGlobalQuickLookup = (e: KeyboardEvent) => {
-      if (e.key === "F9") {
-        if (!currentUser || Boolean(pendingPasswordSwitch) || Boolean(loadError && !currentUser)) return;
-        e.preventDefault();
-        e.stopPropagation();
-        if (!isPageAllowedForUser(currentUser, "ai-assistant")) {
-          showQuickLookupNotice("Accesso non consentito a questo modulo");
-          return;
-        }
-        setQuickLookupKey(null);
-        setAiPopupOpen((prev) => !prev);
-        return;
-      }
-
       if (e.key !== "F6" && e.key !== "F7" && e.key !== "F8") return;
       if (!currentUser || Boolean(pendingPasswordSwitch) || Boolean(loadError && !currentUser)) return;
 
@@ -557,8 +541,6 @@ export function App() {
         return renderLazyPage(<NotesPage windowId={windowId} />);
       case "attendance":
         return renderLazyPage(<AttendancePage />);
-      case "ai-assistant":
-        return renderLazyPage(<AiAssistantPage />);
       case "supplier-price-lists":
         return renderLazyPage(<SupplierPriceListPage />);
       default:
@@ -581,10 +563,6 @@ export function App() {
 
       {/* 2. Area Desktop MDI con supporto Finestre Flottanti, Ridimensionabili e Massimizzabili */}
       <DesktopWorkspace renderContent={renderWindowContent} />
-
-      <Suspense fallback={null}>
-        <AiAssistantGlobalPopup isOpen={aiPopupOpen} onClose={() => setAiPopupOpen(false)} />
-      </Suspense>
 
       <Suspense fallback={null}>
         <ClientOrderImportRunner />

@@ -17,6 +17,7 @@ import { PdfPreviewModal } from "./PdfPreviewModal";
 import {
   applyOrderDdtSyncProposals,
   buildOrderDdtSyncProposals,
+  saveKeptOrderDdtRefs,
   type OrderDdtSyncApplyResult,
   type OrderDdtSyncCandidate,
   type OrderDdtSyncProposal,
@@ -40,6 +41,23 @@ function formatEur(val: number): string {
   return `€ ${val.toFixed(2).replace(".", ",")}`;
 }
 
+interface ConflictChoiceItem {
+  key: string;
+  ddtId: string;
+  ddtDocNumber: string;
+  ddtDocDate: string;
+  orderNumber: string;
+  currentRef: string;
+  newRef: string;
+  choice: "keep" | "replace";
+}
+
+interface ConflictDialogState {
+  mode: "single" | "batch";
+  singleProposalKey?: string;
+  items: ConflictChoiceItem[];
+}
+
 export const SyncOrderToDdtModal: React.FC<SyncOrderToDdtModalProps> = ({
   open,
   candidates,
@@ -57,10 +75,21 @@ export const SyncOrderToDdtModal: React.FC<SyncOrderToDdtModalProps> = ({
   const [loadError, setLoadError] = useState<string | null>(null);
   const [quickViewDdtId, setQuickViewDdtId] = useState<string | null>(null);
   const [previewPdfOrder, setPreviewPdfOrder] = useState<ClientOrder | null>(null);
+  const [conflictDialog, setConflictDialog] = useState<ConflictDialogState | null>(null);
 
   useEscClose(
-    open && !applying && !updatingKey && !quickViewDdtId && !previewPdfOrder,
+    open &&
+      !applying &&
+      !updatingKey &&
+      !quickViewDdtId &&
+      !previewPdfOrder &&
+      !conflictDialog,
     onClose
+  );
+
+  useEscClose(
+    Boolean(conflictDialog) && !applying && !updatingKey,
+    () => setConflictDialog(null)
   );
 
   useEffect(() => {
@@ -72,6 +101,7 @@ export const SyncOrderToDdtModal: React.FC<SyncOrderToDdtModalProps> = ({
     setSingleNotice(null);
     setSingleError(null);
     setUpdatingKey(null);
+    setConflictDialog(null);
     setProposals([]);
 
     buildOrderDdtSyncProposals(candidates, ddtMatches)
@@ -118,12 +148,18 @@ export const SyncOrderToDdtModal: React.FC<SyncOrderToDdtModalProps> = ({
     setProposals((prev) => prev.map((p) => (p.key === key ? updater(p) : p)));
   };
 
-  const handleConfirm = async () => {
-    if (selectedCount === 0 || applying || updatingKey) return;
+  const hasOrderRefConflict = (p: OrderDdtSyncProposal): boolean => {
+    if (!p.applyOrderReference) return false;
+    const current = p.currentOrderReference.trim();
+    const next = (p.proposedOrderReference.trim() || p.appendOrderPart).trim();
+    return Boolean(current && next && current !== next);
+  };
+
+  const executeBatchApply = async (itemsToApply: OrderDdtSyncProposal[]) => {
     setApplying(true);
     setSingleError(null);
     try {
-      const res = await applyOrderDdtSyncProposals(proposals);
+      const res = await applyOrderDdtSyncProposals(itemsToApply);
       setApplyResult(res);
       if (res.updatedDdts.length > 0) {
         await onCompleted();
@@ -133,12 +169,41 @@ export const SyncOrderToDdtModal: React.FC<SyncOrderToDdtModalProps> = ({
     }
   };
 
-  const handleUpdateSingle = async (proposal: OrderDdtSyncProposal) => {
-    if (applying || updatingKey) return;
+  const handleConfirm = async () => {
+    if (selectedCount === 0 || applying || updatingKey) return;
+    const conflicts = proposals
+      .filter((p) => p.selected && hasOrderRefConflict(p))
+      .map((p): ConflictChoiceItem => ({
+        key: p.key,
+        ddtId: p.ddtId,
+        ddtDocNumber: p.ddtDocNumber,
+        ddtDocDate: p.ddtDocDate,
+        orderNumber: p.orderNumber,
+        currentRef: p.currentOrderReference.trim(),
+        newRef: (p.proposedOrderReference.trim() || p.appendOrderPart).trim(),
+        choice: "keep",
+      }));
+
+    if (conflicts.length > 0) {
+      setConflictDialog({ mode: "batch", items: conflicts });
+      return;
+    }
+
+    await executeBatchApply(proposals);
+  };
+
+  const executeSingleApply = async (proposal: OrderDdtSyncProposal) => {
     const canApply =
       proposal.applyOrderReference ||
       (proposal.applyDiscounts && proposal.discountProposals.length > 0);
-    if (!canApply) return;
+    if (!canApply) {
+      setSingleNotice(
+        `Mantenuto il numero d'ordine attuale "${proposal.currentOrderReference}" sul DDT n. ${proposal.ddtDocNumber}.`
+      );
+      setProposals((prev) => prev.filter((item) => item.key !== proposal.key));
+      await onCompleted();
+      return;
+    }
 
     setUpdatingKey(proposal.key);
     setSingleNotice(null);
@@ -165,13 +230,11 @@ export const SyncOrderToDdtModal: React.FC<SyncOrderToDdtModalProps> = ({
               if (item.ddtId !== proposal.ddtId || !proposal.applyOrderReference) {
                 return item;
               }
-              const mergedRef = proposal.proposedOrderReference.trim();
+              const nextRef = proposal.proposedOrderReference.trim();
               return {
                 ...item,
-                currentOrderReference: mergedRef,
-                proposedOrderReference: mergedRef
-                  ? `${mergedRef}, ${item.appendOrderPart}`
-                  : item.appendOrderPart,
+                currentOrderReference: nextRef,
+                proposedOrderReference: item.appendOrderPart,
               };
             })
         );
@@ -180,6 +243,97 @@ export const SyncOrderToDdtModal: React.FC<SyncOrderToDdtModalProps> = ({
     } finally {
       setUpdatingKey(null);
     }
+  };
+
+  const handleUpdateSingle = async (proposal: OrderDdtSyncProposal) => {
+    if (applying || updatingKey) return;
+    const canApply =
+      proposal.applyOrderReference ||
+      (proposal.applyDiscounts && proposal.discountProposals.length > 0);
+    if (!canApply) return;
+
+    if (hasOrderRefConflict(proposal)) {
+      setConflictDialog({
+        mode: "single",
+        singleProposalKey: proposal.key,
+        items: [
+          {
+            key: proposal.key,
+            ddtId: proposal.ddtId,
+            ddtDocNumber: proposal.ddtDocNumber,
+            ddtDocDate: proposal.ddtDocDate,
+            orderNumber: proposal.orderNumber,
+            currentRef: proposal.currentOrderReference.trim(),
+            newRef: (
+              proposal.proposedOrderReference.trim() || proposal.appendOrderPart
+            ).trim(),
+            choice: "keep",
+          },
+        ],
+      });
+      return;
+    }
+
+    await executeSingleApply(proposal);
+  };
+
+  const handleConfirmConflictChoice = async () => {
+    if (!conflictDialog) return;
+    const dialog = conflictDialog;
+    const choiceByKey = new Map(dialog.items.map((it) => [it.key, it]));
+    const keptEntries = dialog.items
+      .filter((it) => it.choice === "keep")
+      .map((it) => ({ key: it.key, currentRef: it.currentRef }));
+    if (keptEntries.length > 0) {
+      saveKeptOrderDdtRefs(keptEntries);
+    }
+    setConflictDialog(null);
+
+    if (dialog.mode === "single" && dialog.singleProposalKey) {
+      const target = proposals.find((p) => p.key === dialog.singleProposalKey);
+      const decision = choiceByKey.get(dialog.singleProposalKey);
+      if (!target || !decision) return;
+      const updatedTarget: OrderDdtSyncProposal =
+        decision.choice === "keep"
+          ? { ...target, applyOrderReference: false }
+          : {
+              ...target,
+              applyOrderReference: true,
+              proposedOrderReference: decision.newRef,
+            };
+      await executeSingleApply(updatedTarget);
+      return;
+    }
+
+    const keptKeys = new Set(keptEntries.map((e) => e.key));
+    const resolved = proposals.map((p) => {
+      const decision = choiceByKey.get(p.key);
+      if (!decision) return p;
+      return decision.choice === "keep"
+        ? { ...p, applyOrderReference: false }
+        : {
+            ...p,
+            applyOrderReference: true,
+            proposedOrderReference: decision.newRef,
+          };
+    });
+
+    const hasAnyWork = resolved.some(
+      (p) =>
+        p.selected &&
+        (p.applyOrderReference ||
+          (p.applyDiscounts && p.discountProposals.length > 0))
+    );
+    if (!hasAnyWork) {
+      setProposals((prev) => prev.filter((p) => !keptKeys.has(p.key)));
+      setSingleNotice(
+        "Confermato: mantenuti i numeri d'ordine attuali sui DDT."
+      );
+      await onCompleted();
+      return;
+    }
+    setProposals(resolved);
+    await executeBatchApply(resolved);
   };
 
   if (!open) return null;
@@ -456,21 +610,29 @@ export const SyncOrderToDdtModal: React.FC<SyncOrderToDdtModalProps> = ({
                   <div className="px-4 py-3 space-y-3 text-xs">
                     {/* Riferimento ordine */}
                     <div className="rounded-lg border border-[var(--border)]/80 bg-[var(--card)]/50 p-2.5 space-y-2">
-                      <label className="flex items-center gap-2 font-medium cursor-pointer">
-                        <input
-                          type="checkbox"
-                          checked={p.applyOrderReference}
-                          disabled={!p.selected}
-                          onChange={(e) =>
-                            updateProposal(p.key, (prev) => ({
-                              ...prev,
-                              applyOrderReference: e.target.checked,
-                            }))
-                          }
-                          className="h-3.5 w-3.5 accent-violet-500"
-                        />
-                        Inserisci / aggiorna N° Ordine sul DDT
-                      </label>
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <label className="flex items-center gap-2 font-medium cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={p.applyOrderReference}
+                            disabled={!p.selected}
+                            onChange={(e) =>
+                              updateProposal(p.key, (prev) => ({
+                                ...prev,
+                                applyOrderReference: e.target.checked,
+                              }))
+                            }
+                            className="h-3.5 w-3.5 accent-violet-500"
+                          />
+                          Inserisci / aggiorna N° Ordine sul DDT
+                        </label>
+                        {p.currentOrderReference.trim() && (
+                          <span className="inline-flex items-center gap-1 rounded border border-amber-500/40 bg-amber-500/10 px-2 py-0.5 text-[10px] font-medium text-amber-200">
+                            <AlertTriangle className="h-3 w-3 text-amber-400" />
+                            Numero già presente: alla conferma potrai scegliere quale mantenere
+                          </span>
+                        )}
+                      </div>
 
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[11px]">
                         <div>
@@ -646,6 +808,145 @@ export const SyncOrderToDdtModal: React.FC<SyncOrderToDdtModalProps> = ({
         order={previewPdfOrder}
         onClose={() => setPreviewPdfOrder(null)}
       />
+
+      {conflictDialog && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm">
+          <div className="flex max-h-[85vh] w-full max-w-xl flex-col overflow-hidden rounded-xl border border-amber-500/40 bg-[var(--card)] shadow-2xl">
+            <div className="flex items-start justify-between gap-3 border-b border-[var(--border)] px-5 py-3.5">
+              <div className="flex items-start gap-2.5">
+                <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-amber-400" />
+                <div>
+                  <h3 className="text-sm font-bold">
+                    Numero d&apos;ordine già presente sul DDT
+                  </h3>
+                  <p className="text-[11px] text-[var(--muted-foreground)]">
+                    Ogni DDT deve avere un solo numero d&apos;ordine. Scegli quale riferimento mantenere.
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setConflictDialog(null)}
+                className="rounded-lg p-1 text-[var(--muted-foreground)] hover:bg-[var(--accent)] hover:text-[var(--foreground)] cursor-pointer"
+                aria-label="Chiudi"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="flex-1 overflow-y-auto px-5 py-4 space-y-3">
+              {conflictDialog.items.map((item) => (
+                <div
+                  key={item.key}
+                  className="rounded-lg border border-[var(--border)] bg-[var(--background)] p-3 space-y-2.5"
+                >
+                  <div className="flex items-center justify-between gap-2 text-xs">
+                    <span className="font-semibold text-emerald-300">
+                      DDT n. {item.ddtDocNumber} ({formatDateIt(item.ddtDocDate)})
+                    </span>
+                    <span className="rounded bg-violet-500/15 px-2 py-0.5 text-[10px] font-medium text-violet-200 border border-violet-500/30">
+                      Ord. {item.orderNumber}
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-1 gap-2">
+                    <label
+                      className={`flex items-start gap-2.5 rounded-lg border px-3 py-2 text-xs cursor-pointer transition-colors ${
+                        item.choice === "keep"
+                          ? "border-emerald-500/60 bg-emerald-500/10"
+                          : "border-[var(--border)] bg-[var(--card)]/50 hover:bg-[var(--accent)]/40"
+                      }`}
+                    >
+                      <input
+                        type="radio"
+                        name={`conflict-${item.key}`}
+                        checked={item.choice === "keep"}
+                        onChange={() =>
+                          setConflictDialog((prev) =>
+                            prev
+                              ? {
+                                  ...prev,
+                                  items: prev.items.map((it) =>
+                                    it.key === item.key
+                                      ? { ...it, choice: "keep" }
+                                      : it
+                                  ),
+                                }
+                              : null
+                          )
+                        }
+                        className="mt-0.5 accent-emerald-500"
+                      />
+                      <div className="min-w-0">
+                        <div className="font-semibold text-[var(--foreground)]">
+                          Mantieni attuale sul DDT
+                        </div>
+                        <div className="text-[11px] text-[var(--muted-foreground)] break-words">
+                          {item.currentRef}
+                        </div>
+                      </div>
+                    </label>
+
+                    <label
+                      className={`flex items-start gap-2.5 rounded-lg border px-3 py-2 text-xs cursor-pointer transition-colors ${
+                        item.choice === "replace"
+                          ? "border-amber-500/60 bg-amber-500/10"
+                          : "border-[var(--border)] bg-[var(--card)]/50 hover:bg-[var(--accent)]/40"
+                      }`}
+                    >
+                      <input
+                        type="radio"
+                        name={`conflict-${item.key}`}
+                        checked={item.choice === "replace"}
+                        onChange={() =>
+                          setConflictDialog((prev) =>
+                            prev
+                              ? {
+                                  ...prev,
+                                  items: prev.items.map((it) =>
+                                    it.key === item.key
+                                      ? { ...it, choice: "replace" }
+                                      : it
+                                  ),
+                                }
+                              : null
+                          )
+                        }
+                        className="mt-0.5 accent-amber-500"
+                      />
+                      <div className="min-w-0">
+                        <div className="font-semibold text-[var(--foreground)]">
+                          Sostituisci con nuovo
+                        </div>
+                        <div className="text-[11px] text-[var(--muted-foreground)] break-words">
+                          {item.newRef}
+                        </div>
+                      </div>
+                    </label>
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            <div className="flex items-center justify-end gap-2 border-t border-[var(--border)] px-5 py-3">
+              <button
+                type="button"
+                onClick={() => setConflictDialog(null)}
+                className="rounded-lg border border-[var(--border)] px-3.5 py-1.5 text-xs font-medium hover:bg-[var(--accent)] cursor-pointer"
+              >
+                Annulla
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleConfirmConflictChoice()}
+                className="rounded-lg bg-amber-600 px-4 py-1.5 text-xs font-semibold text-white hover:bg-amber-500 cursor-pointer"
+              >
+                Conferma scelta
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

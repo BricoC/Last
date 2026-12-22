@@ -165,16 +165,56 @@ describe("orderToDdtSyncService", () => {
     expect(candidates[0].ddt.doc_number).toBe("3213");
   });
 
-  it("accoda il nuovo riferimento ordine se il DDT ne contiene già un altro", () => {
-    expect(buildMergedOrderReference("", "4500136268 del 16/12/2026")).toBe(
-      "4500136268 del 16/12/2026"
+  it("esclude le coppie per cui l'utente ha scelto di mantenere il riferimento attuale", () => {
+    const order = makeOrder({ id: "o1", order_number: "4500136910" });
+    const matches = new Map<string, MatchedDdtInfo[]>([
+      [
+        "o1",
+        [
+          {
+            id: "ddt-1",
+            doc_number: "3302",
+            doc_date: "2026-12-16",
+            client_name: "CARTIERE CARRARA",
+            order_reference: "4500123985 del 25.09.2026",
+          },
+        ],
+      ],
+    ]);
+    const kept = new Map<string, string>([
+      ["o1::ddt-1", "4500123985 del 25.09.2026"],
+    ]);
+
+    expect(findOrderDdtSyncCandidates([order], matches, kept)).toHaveLength(0);
+
+    // Se il riferimento sul DDT cambia in seguito, torna visibile
+    const changed = new Map<string, MatchedDdtInfo[]>([
+      [
+        "o1",
+        [
+          {
+            id: "ddt-1",
+            doc_number: "3302",
+            doc_date: "2026-12-16",
+            client_name: "CARTIERE CARRARA",
+            order_reference: "999999 del 01.01.2027",
+          },
+        ],
+      ],
+    ]);
+    expect(findOrderDdtSyncCandidates([order], changed, kept)).toHaveLength(1);
+  });
+
+  it("mantiene un solo riferimento ordine invece di concatenarne due", () => {
+    expect(buildMergedOrderReference("", "4500136268 del 16.12.2026")).toBe(
+      "4500136268 del 16.12.2026"
     );
     expect(
       buildMergedOrderReference(
-        "4500136000 del 10/12/2026",
-        "4500136268 del 16/12/2026"
+        "4500136000 del 10.12.2026",
+        "4500136268 del 16.12.2026"
       )
-    ).toBe("4500136000 del 10/12/2026, 4500136268 del 16/12/2026");
+    ).toBe("4500136268 del 16.12.2026");
   });
 
   it("propone lo sconto su abbinamento 1:1 e calcola il nuovo netto", () => {
