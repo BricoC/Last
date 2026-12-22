@@ -26,7 +26,7 @@ import {
 } from "lucide-react";
 import { cn } from "@/shared/utils/cn";
 import { useAppUpdaterStore } from "@/shared/stores/useAppUpdaterStore";
-import { useClientOrderImportStore } from "@/features/client-orders/stores/useClientOrderImportStore";
+import { useAutoOutlookIndicatorStore } from "@/features/client-orders/stores/useAutoOutlookIndicatorStore";
 import {
   cloudSyncStatusService,
   CloudSyncStatusInfo,
@@ -677,14 +677,14 @@ export const TopNavBar: React.FC = () => {
     .filter((mod) => TOPBAR_DROPDOWN_IDS.has(mod.id) && isPageAllowedForUser(currentUser, mod.id))
     .sort(sortByEffectiveOrder);
 
-  const autoOrderIsRunning = useClientOrderImportStore((s) => s.autoIsRunning);
-  const autoOrderProgress = useClientOrderImportStore((s) => s.autoProgress);
-  const autoOrderFinishedUnseen = useClientOrderImportStore((s) => s.autoFinishedUnseen);
-  const autoOrderPendingCount = useClientOrderImportStore((s) => s.pendingAutoOrders.length);
+  const autoOrderIsRunning = useAutoOutlookIndicatorStore((s) => s.isRunning);
+  const autoOrderProgress = useAutoOutlookIndicatorStore((s) => s.progress);
+  const autoOrderFinishedUnseen = useAutoOutlookIndicatorStore((s) => s.finishedUnseen);
+  const autoOrderPendingCount = useAutoOutlookIndicatorStore((s) => s.pendingCount);
 
   const activateModule = (mod: NavModule) => {
     if (mod.id === "client-orders") {
-      useClientOrderImportStore.getState().markAutoSeen();
+      useAutoOutlookIndicatorStore.getState().markSeen();
     }
     const matchingWindows = windows.filter(
       (w) => w.componentId === mod.componentId || w.id === mod.id

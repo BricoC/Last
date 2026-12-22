@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import type { ExtractedClientOrder } from "../types/clientOrder";
+import { useAutoOutlookIndicatorStore } from "./useAutoOutlookIndicatorStore";
 import { extractClientOrderFromPdfBase64 } from "../services/clientOrderPdfParser";
 import {
   findDuplicateClientOrder,
@@ -119,7 +120,8 @@ export const useClientOrderImportStore = create<ClientOrderImportState>((set, ge
   autoConfirmingIds: [],
   pendingAutoOrders: [],
 
-  markAutoSeen: () =>
+  markAutoSeen: () => {
+    useAutoOutlookIndicatorStore.getState().markSeen();
     set((s) =>
       s.autoFinishedUnseen || s.autoPhase === "done" || s.autoPhase === "error"
         ? {
@@ -128,7 +130,8 @@ export const useClientOrderImportStore = create<ClientOrderImportState>((set, ge
             autoPhase: s.autoIsRunning ? s.autoPhase : "idle",
           }
         : s
-    ),
+    );
+  },
 
   discardPendingAutoOrder: (id) =>
     set((s) => ({
@@ -590,3 +593,13 @@ export const useClientOrderImportStore = create<ClientOrderImportState>((set, ge
     })();
   },
 }));
+
+// Mantiene sincronizzato lo store leggero usato dalla TopNavBar senza appesantire il bundle iniziale.
+useClientOrderImportStore.subscribe((state) => {
+  useAutoOutlookIndicatorStore.getState().setIndicator({
+    isRunning: state.autoIsRunning,
+    progress: state.autoProgress,
+    finishedUnseen: state.autoFinishedUnseen,
+    pendingCount: state.pendingAutoOrders.length,
+  });
+});
