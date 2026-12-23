@@ -593,13 +593,17 @@ export class DdtRepository {
     isEmission: boolean
   ): Promise<DdtDocument> {
     const docId = ddt.id || crypto.randomUUID();
-    const now = new Date().toISOString();
-    const year = ddt.year || new Date().getFullYear();
+    const nowDate = new Date();
+    const now = nowDate.toISOString();
+    const localTodayIso = `${nowDate.getFullYear()}-${String(nowDate.getMonth() + 1).padStart(2, "0")}-${String(nowDate.getDate()).padStart(2, "0")}`;
     const series = ddt.series?.trim() || "";
 
     let docNumber = ddt.doc_number ?? null;
     let status = ddt.status || "bozza";
     const isNewEmission = isEmission && status !== "confermato" && status !== "annullato";
+    // Quando una bozza viene convertita in DDT effettivo, usa sempre la data odierna di emissione
+    const year = isNewEmission ? nowDate.getFullYear() : (ddt.year || nowDate.getFullYear());
+    const docDate = isNewEmission ? localTodayIso : (ddt.doc_date || localTodayIso);
 
     if (isEmission) {
       if (isNewEmission) {
@@ -691,7 +695,7 @@ export class DdtRepository {
       doc_number: docNumber,
       year,
       series,
-      doc_date: ddt.doc_date || now.split("T")[0],
+      doc_date: docDate,
       status,
       is_emission: isEmission,
       updated_at: now,
