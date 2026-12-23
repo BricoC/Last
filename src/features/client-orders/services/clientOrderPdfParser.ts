@@ -2,6 +2,7 @@ import {
   AVAILABLE_GEMINI_MODELS,
   callGeminiApi,
   getGeminiConfig,
+  type GeminiCallOptions,
 } from "@/features/ai-assistant/services/geminiAssistantService";
 import {
   evaluateQuotaCheck,
@@ -184,6 +185,9 @@ export function normalizeExtractedOrder(raw: any): ExtractedClientOrder {
 export async function extractClientOrderFromPdfBase64(params: {
   base64: string;
   filename: string;
+  signal?: AbortSignal;
+  timeoutMs?: number;
+  onRetry?: GeminiCallOptions["onRetry"];
 }): Promise<ExtractedClientOrder> {
   const { apiKey, model } = await getGeminiConfig();
   if (!apiKey) {
@@ -208,28 +212,37 @@ export async function extractClientOrderFromPdfBase64(params: {
 
   const start = Date.now();
   try {
-    const data = await callGeminiApi(apiKey, model, {
-      contents: [
-        {
-          role: "user",
-          parts: [
-            {
-              inlineData: {
-                mimeType: "application/pdf",
-                data: params.base64,
+    const data = await callGeminiApi(
+      apiKey,
+      model,
+      {
+        contents: [
+          {
+            role: "user",
+            parts: [
+              {
+                inlineData: {
+                  mimeType: "application/pdf",
+                  data: params.base64,
+                },
               },
-            },
-            {
-              text: `${EXTRACTION_PROMPT}\n\nNome file PDF: ${params.filename}`,
-            },
-          ],
+              {
+                text: `${EXTRACTION_PROMPT}\n\nNome file PDF: ${params.filename}`,
+              },
+            ],
+          },
+        ],
+        generationConfig: {
+          temperature: 0.1,
+          responseMimeType: "application/json",
         },
-      ],
-      generationConfig: {
-        temperature: 0.1,
-        responseMimeType: "application/json",
       },
-    });
+      {
+        signal: params.signal,
+        timeoutMs: params.timeoutMs,
+        onRetry: params.onRetry,
+      }
+    );
 
     const meta = data?.usageMetadata;
     const p = Number(meta?.promptTokenCount || 0);

@@ -44,6 +44,7 @@ export const PendingAutoOrdersPanel: React.FC<{
     confirmAllPendingAutoOrders,
     discardPendingAutoOrder,
     discardAllPendingAutoOrders,
+    cancelAutoOutlook,
   } = useClientOrderImportStore();
 
   const [confirmingAll, setConfirmingAll] = useState(false);
@@ -154,7 +155,15 @@ export const PendingAutoOrdersPanel: React.FC<{
             </div>
           </div>
 
-          {!autoIsRunning && (
+          {autoIsRunning ? (
+            <button
+              type="button"
+              onClick={cancelAutoOutlook}
+              className="rounded-md border border-emerald-400/40 bg-emerald-500/20 px-2.5 py-1 text-[11px] font-semibold text-emerald-100 hover:bg-emerald-500/30 cursor-pointer"
+            >
+              Annulla
+            </button>
+          ) : (
             <button
               type="button"
               onClick={() => setDismissedStatusKey(statusKey)}

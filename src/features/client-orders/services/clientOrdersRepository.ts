@@ -939,10 +939,9 @@ export async function findMatchingDdtsForOrders(
       `SELECT id, doc_number, doc_date, client_name, order_reference, total_taxable_subunits
        FROM ddt_documents
        WHERE deleted_at IS NULL
-         AND (
-           (order_reference IS NOT NULL AND TRIM(order_reference) != '')
-           OR doc_number IS NOT NULL
-         )
+         AND COALESCE(LOWER(TRIM(status)), '') NOT IN ('bozza', 'annullato')
+         AND doc_number IS NOT NULL
+         AND TRIM(CAST(doc_number AS TEXT)) != ''
        ORDER BY doc_date DESC, id DESC
        LIMIT 3000`
     );
@@ -1036,7 +1035,16 @@ export async function syncClientOrdersWithDdts(orders: ClientOrder[]): Promise<{
     findMatchingDdtsForOrders(orders),
     findMatchingQuotesForOrders(orders),
   ]);
-  if (orders.length === 0 || ddtMatches.size === 0) {
+  if (orders.length === 0) {
+    return { orders, ddtMatches, quoteMatches };
+  }
+
+  const hasDdtDeliveredItems = orders.some(
+    (o) =>
+      o.status !== "annullato" &&
+      o.items.some((it) => it.delivery_source === "ddt" && it.delivered_quantity > 0)
+  );
+  if (ddtMatches.size === 0 && !hasDdtDeliveredItems) {
     return { orders, ddtMatches, quoteMatches };
   }
 
@@ -1047,22 +1055,21 @@ export async function syncClientOrdersWithDdts(orders: ClientOrder[]): Promise<{
         .map((d) => String(d.id))
     )
   );
-  if (allMatchedDdtIds.length === 0) {
-    return { orders, ddtMatches, quoteMatches };
-  }
 
   const db = await getDatabase();
-  const placeholders = allMatchedDdtIds.map(() => "?").join(", ");
   let ddtItemsRows: any[] = [];
-  try {
-    ddtItemsRows = await db.select<any[]>(
-      `SELECT ddt_id, description, quantity
-       FROM ddt_items
-       WHERE deleted_at IS NULL AND ddt_id IN (${placeholders})`,
-      allMatchedDdtIds
-    );
-  } catch {
-    return { orders, ddtMatches, quoteMatches };
+  if (allMatchedDdtIds.length > 0) {
+    const placeholders = allMatchedDdtIds.map(() => "?").join(", ");
+    try {
+      ddtItemsRows = await db.select<any[]>(
+        `SELECT ddt_id, description, quantity
+         FROM ddt_items
+         WHERE deleted_at IS NULL AND ddt_id IN (${placeholders})`,
+        allMatchedDdtIds
+      );
+    } catch {
+      return { orders, ddtMatches, quoteMatches };
+    }
   }
 
   const itemsByDdtId = new Map<string, { description: string; quantity: number }[]>();
@@ -1079,8 +1086,49 @@ export async function syncClientOrdersWithDdts(orders: ClientOrder[]): Promise<{
 
   for (const order of orders) {
     const matched = ddtMatches.get(order.id);
-    if (!matched || matched.length === 0 || order.status === "annullato" || order.items.length === 0) {
+    if (order.status === "annullato" || order.items.length === 0) {
       updatedOrders.push(order);
+      continue;
+    }
+
+    if (!matched || matched.length === 0) {
+      // Se in precedenza un DDT (es. bozza poi esclusa o eliminata) aveva marcato righe come consegnate, ripristina.
+      const hasStaleDdtDelivery = order.items.some(
+        (it) => it.delivery_source === "ddt" && it.delivered_quantity > 0
+      );
+      if (!hasStaleDdtDelivery) {
+        updatedOrders.push(order);
+        continue;
+      }
+
+      const resetItems = order.items.map((item) =>
+        item.delivery_source === "ddt" && item.delivered_quantity > 0
+          ? { ...item, delivered_quantity: 0, delivery_source: "" as const }
+          : item
+      );
+      const nextStatus = computeDynamicOrderStatus(resetItems, order.status);
+      await withSqliteBusyRetry(async () => {
+        for (let i = 0; i < resetItems.length; i++) {
+          if (resetItems[i].delivered_quantity !== order.items[i].delivered_quantity) {
+            await db.execute(
+              `UPDATE client_order_items SET delivered_quantity = 0, delivery_source = '' WHERE id = ?`,
+              [resetItems[i].id]
+            );
+          }
+        }
+        if (nextStatus !== order.status) {
+          await db.execute(
+            `UPDATE client_orders SET status = ?, updated_at = ? WHERE id = ?`,
+            [nextStatus, now, order.id]
+          );
+        }
+      });
+
+      updatedOrders.push({
+        ...order,
+        status: nextStatus,
+        items: resetItems,
+      });
       continue;
     }
 

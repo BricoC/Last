@@ -77,6 +77,7 @@ interface ClientOrderImportState {
     options?: { applyCategory?: boolean; categoryName?: string }
   ) => void;
   startAutoOutlook: (daysBack: number) => void;
+  cancelAutoOutlook: () => void;
   markAutoSeen: () => void;
   confirmPendingAutoOrder: (id: string) => Promise<{ ok: boolean; error?: string; duplicate?: boolean }>;
   confirmAllPendingAutoOrders: () => Promise<{ confirmed: number; duplicates: number; errors: number }>;
@@ -94,6 +95,7 @@ interface QueuedImportItem {
 }
 
 const pendingQueue: QueuedImportItem[] = [];
+let autoAbortController: AbortController | null = null;
 
 export const useClientOrderImportStore = create<ClientOrderImportState>((set, get) => ({
   isRunning: false,
@@ -223,10 +225,27 @@ export const useClientOrderImportStore = create<ClientOrderImportState>((set, ge
     return { confirmed, duplicates, errors };
   },
 
+  cancelAutoOutlook: () => {
+    if (!get().autoIsRunning) return;
+    autoAbortController?.abort();
+    autoAbortController = null;
+    set({
+      autoIsRunning: false,
+      autoPhase: "idle",
+      autoProgress: 0,
+      autoCurrentFilename: "",
+      autoFinishedUnseen: false,
+      autoLastSummary: "Auto Outlook annullato.",
+      autoLastError: null,
+    });
+  },
+
   startAutoOutlook: (daysBack) => {
     if (get().autoIsRunning) return;
     const safeDays = Math.max(1, Math.min(365, Math.floor(daysBack) || 1));
     const categoryName = "Last Import";
+    const controller = new AbortController();
+    autoAbortController = controller;
 
     set({
       autoIsRunning: true,
@@ -330,16 +349,25 @@ export const useClientOrderImportStore = create<ClientOrderImportState>((set, ge
         let lastError: string | null = null;
 
         for (const item of eligible) {
+          if (controller.signal.aborted) break;
           set({ autoCurrentFilename: item.filename });
 
           if (processed > 0 && eligible.length > 4) {
             await new Promise((r) => setTimeout(r, 1500));
           }
+          if (controller.signal.aborted) break;
 
           try {
             const extracted = await extractClientOrderFromPdfBase64({
               base64: item.base64,
               filename: item.filename,
+              signal: controller.signal,
+              onRetry: ({ attempt, maxRetries, waitSec, reason }) => {
+                if (controller.signal.aborted) return;
+                set({
+                  autoCurrentFilename: `${item.filename} (${reason} — tentativo ${attempt}/${maxRetries} tra ${waitSec}s…)`,
+                });
+              },
             });
 
             const dup = await findDuplicateClientOrder({
@@ -369,6 +397,9 @@ export const useClientOrderImportStore = create<ClientOrderImportState>((set, ge
               staged++;
             }
           } catch (err) {
+            if (controller.signal.aborted || (err instanceof Error && err.name === "AbortError")) {
+              break;
+            }
             errors++;
             lastError = err instanceof Error ? err.message : String(err);
           }
@@ -383,6 +414,10 @@ export const useClientOrderImportStore = create<ClientOrderImportState>((set, ge
             autoProgress: pct,
             autoLastError: lastError,
           });
+        }
+
+        if (controller.signal.aborted) {
+          return;
         }
 
         const parts = [
@@ -401,6 +436,9 @@ export const useClientOrderImportStore = create<ClientOrderImportState>((set, ge
           autoLastError: lastError,
         });
       } catch (err) {
+        if (controller.signal.aborted || (err instanceof Error && err.name === "AbortError")) {
+          return;
+        }
         const message = err instanceof Error ? err.message : String(err);
         set({
           autoIsRunning: false,
@@ -411,6 +449,10 @@ export const useClientOrderImportStore = create<ClientOrderImportState>((set, ge
           autoLastSummary: null,
           autoLastError: message,
         });
+      } finally {
+        if (autoAbortController === controller) {
+          autoAbortController = null;
+        }
       }
     })();
   },

@@ -132,24 +132,93 @@ class GeminiApiError extends Error {
   }
 }
 
+export interface GeminiCallOptions {
+  timeoutMs?: number;
+  signal?: AbortSignal;
+  onRetry?: (info: {
+    attempt: number;
+    maxRetries: number;
+    waitSec: number;
+    reason: string;
+  }) => void;
+}
+
+const DEFAULT_GEMINI_TIMEOUT_MS = 90_000;
+
+function abortableSleep(ms: number, signal?: AbortSignal): Promise<void> {
+  if (!signal) {
+    return new Promise((resolve) => setTimeout(resolve, ms));
+  }
+  if (signal.aborted) {
+    return Promise.reject(new DOMException("Operazione annullata.", "AbortError"));
+  }
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      signal.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    const onAbort = () => {
+      clearTimeout(timer);
+      signal.removeEventListener("abort", onAbort);
+      reject(new DOMException("Operazione annullata.", "AbortError"));
+    };
+    signal.addEventListener("abort", onAbort, { once: true });
+  });
+}
+
 export async function callGeminiApi(
   apiKey: string,
   model: string,
-  body: Record<string, unknown>
+  body: Record<string, unknown>,
+  options?: GeminiCallOptions
 ): Promise<any> {
   const MAX_RETRIES = 4;
+  const timeoutMs = options?.timeoutMs ?? DEFAULT_GEMINI_TIMEOUT_MS;
+  const externalSignal = options?.signal;
   let activeModel = model;
 
   for (let attempt = 0; attempt <= MAX_RETRIES; attempt++) {
+    if (externalSignal?.aborted) {
+      throw new DOMException("Operazione annullata.", "AbortError");
+    }
+
     const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(activeModel)}:generateContent`;
-    const res = await fetch(url, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "x-goog-api-key": apiKey,
-      },
-      body: JSON.stringify(body),
-    });
+    const attemptController = new AbortController();
+    let timedOut = false;
+
+    const onExternalAbort = () => attemptController.abort();
+    externalSignal?.addEventListener("abort", onExternalAbort, { once: true });
+    const timeoutId = setTimeout(() => {
+      timedOut = true;
+      attemptController.abort();
+    }, timeoutMs);
+
+    let res: Response;
+    try {
+      res = await fetch(url, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "x-goog-api-key": apiKey,
+        },
+        body: JSON.stringify(body),
+        signal: attemptController.signal,
+      });
+    } catch (err) {
+      if (externalSignal?.aborted) {
+        throw new DOMException("Operazione annullata.", "AbortError");
+      }
+      if (timedOut) {
+        throw new GeminiApiError(
+          504,
+          `Timeout richiesta Gemini dopo ${Math.round(timeoutMs / 1000)}s. Riprova.`
+        );
+      }
+      throw err;
+    } finally {
+      clearTimeout(timeoutId);
+      externalSignal?.removeEventListener("abort", onExternalAbort);
+    }
 
     if (res.ok) {
       return res.json();
@@ -167,17 +236,35 @@ export async function callGeminiApi(
       // Se un modello Free Tier ha raggiunto il limite al minuto, ruota subito sull'altro modello Free Tier prima di aspettare
       if (attempt === 0 && activeModel === "gemini-3.5-flash-lite") {
         activeModel = "gemini-3.5-flash";
-        await new Promise((r) => setTimeout(r, 400));
+        options?.onRetry?.({
+          attempt: attempt + 1,
+          maxRetries: MAX_RETRIES,
+          waitSec: 1,
+          reason: "HTTP 429 — cambio modello",
+        });
+        await abortableSleep(400, externalSignal);
         continue;
       }
       if (attempt === 0 && activeModel === "gemini-3.5-flash") {
         activeModel = "gemini-3.5-flash-lite";
-        await new Promise((r) => setTimeout(r, 400));
+        options?.onRetry?.({
+          attempt: attempt + 1,
+          maxRetries: MAX_RETRIES,
+          waitSec: 1,
+          reason: "HTTP 429 — cambio modello",
+        });
+        await abortableSleep(400, externalSignal);
         continue;
       }
       const retryMatch = detail.match(/retry in\s+([\d.]+)s/i);
       const waitSec = retryMatch ? Math.min(45, Math.ceil(Number(retryMatch[1])) + 1) : 15;
-      await new Promise((r) => setTimeout(r, waitSec * 1000));
+      options?.onRetry?.({
+        attempt: attempt + 1,
+        maxRetries: MAX_RETRIES,
+        waitSec,
+        reason: "HTTP 429",
+      });
+      await abortableSleep(waitSec * 1000, externalSignal);
       continue;
     }
 
@@ -188,7 +275,14 @@ export async function callGeminiApi(
             ? "gemini-3.5-flash"
             : "gemini-3.5-flash-lite";
       }
-      await new Promise((r) => setTimeout(r, 1200 * (attempt + 1)));
+      const waitMs = 1200 * (attempt + 1);
+      options?.onRetry?.({
+        attempt: attempt + 1,
+        maxRetries: MAX_RETRIES,
+        waitSec: Math.ceil(waitMs / 1000),
+        reason: `HTTP ${res.status}`,
+      });
+      await abortableSleep(waitMs, externalSignal);
       continue;
     }
 
