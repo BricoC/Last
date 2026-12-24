@@ -1,5 +1,7 @@
 import React, { useState } from "react";
 import { useEasterEggStore } from "./useEasterEggStore";
+import { useWindowStore } from "@/shared/stores/useWindowStore";
+import { SnesIcon } from "./tetris/SnesIcon";
 import {
   X,
   Play,
@@ -14,7 +16,7 @@ import {
   Timer,
 } from "lucide-react";
 
-type CategoryFilter = "all" | "wow" | "mgs" | "ff" | "sf" | "nier" | "mslug" | "mario";
+type CategoryFilter = "all" | "wow" | "mgs" | "ff" | "sf" | "nier" | "mslug" | "mario" | "tetris";
 
 export const EasterEggVaultModal: React.FC = () => {
   const {
@@ -29,6 +31,7 @@ export const EasterEggVaultModal: React.FC = () => {
     triggerNier,
     triggerMetalSlug,
     triggerMario,
+    openTetrisSession,
   } = useEasterEggStore();
   const [selectedCategory, setSelectedCategory] = useState<CategoryFilter>("all");
 
@@ -238,6 +241,31 @@ export const EasterEggVaultModal: React.FC = () => {
         triggerMario();
       },
     },
+    {
+      id: "tetris-nes",
+      category: "tetris",
+      title: "Tetris NES Classic (1989 A-Type)",
+      game: "Nintendo Entertainment System (CTWC Style)",
+      icon: <SnesIcon className="w-5 h-5" />,
+      color: "border-sky-500/35 bg-sky-950/15",
+      accent: "text-sky-400",
+      description:
+        "Il classico Tetris NES puro al 100% (niente hold, niente ghost, niente hard drop) con musica chiptune Web Audio API, pausa automatica al cambio pagina e classifica Top 10 su Supabase.",
+      trigger:
+        "Topbar ➔ Clicca sull'icona SNES (schermo nero) ➔ Premi 7 volte [Invio] ➔ Digita 'play' e premi [Invio] (max 5 tentativi).",
+      ready: true,
+      onTest: () => {
+        closeVault();
+        useEasterEggStore.getState().unlockArcade();
+        openTetrisSession();
+        useWindowStore.getState().openWindow({
+          id: "tetris-nes",
+          title: "Arcade",
+          componentId: "tetris-nes",
+          isMaximized: true,
+        });
+      },
+    },
   ];
 
   const filteredEggs =
@@ -285,7 +313,7 @@ export const EasterEggVaultModal: React.FC = () => {
             Filtra:
           </span>
           {[
-            { id: "all", label: "Tutti (8)" },
+            { id: "all", label: "Tutti (9)" },
             { id: "wow", label: "Warcraft" },
             { id: "mgs", label: "Metal Gear" },
             { id: "ff", label: "Final Fantasy" },
@@ -293,6 +321,7 @@ export const EasterEggVaultModal: React.FC = () => {
             { id: "nier", label: "NieR" },
             { id: "mslug", label: "Metal Slug" },
             { id: "mario", label: "Mario" },
+            { id: "tetris", label: "Tetris NES" },
           ].map((cat) => (
             <button
               key={cat.id}

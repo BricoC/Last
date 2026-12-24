@@ -5,6 +5,7 @@ import { invoke, isTauri } from "@tauri-apps/api/core";
 import { useWindowStore } from "@/shared/stores/useWindowStore";
 import { useUserStore } from "@/shared/stores/useUserStore";
 import { useEasterEggStore } from "@/shared/easter-eggs/useEasterEggStore";
+import { SnesIcon } from "@/shared/easter-eggs/tetris/SnesIcon";
 import { isPageAllowedForUser, DEFAULT_TOPBAR_ORDER } from "@/shared/services/appUserService";
 import {
   Settings as SettingsIcon,
@@ -287,8 +288,13 @@ export const TopNavBar: React.FC = () => {
     updateCurrentUserTopbarOrder,
   } = useUserStore();
 
-  // Easter Egg Super Mario Bros (Click ripetuti su Dashboard)
-  const { isMarioActive, triggerMario, hitMarioBlock } = useEasterEggStore();
+  // Easter Egg Super Mario Bros (Click ripetuti su Dashboard) + Pulsante SNES sempre attivo
+  const {
+    isMarioActive,
+    triggerMario,
+    hitMarioBlock,
+    isTetrisPaused,
+  } = useEasterEggStore();
   const dashboardClicksRef = useRef(0);
   const dashboardClickTimerRef = useRef<NodeJS.Timeout | null>(null);
 
@@ -782,6 +788,38 @@ export const TopNavBar: React.FC = () => {
         }}
         className="flex-1 min-w-0 flex items-center space-x-1 overflow-x-auto no-scrollbar py-1"
       >
+          {(() => {
+            const tetrisWin = windows.find((w) => w.componentId === "tetris-nes" || w.id === "tetris-nes");
+            const isTetrisFocused = Boolean(tetrisWin && tetrisWin.id === activeWindowId && !tetrisWin.isMinimized);
+            return (
+              <button
+                type="button"
+                onClick={() => {
+                  if (tetrisWin) {
+                    focusWindow(tetrisWin.id);
+                  } else {
+                    openWindow({
+                      id: "tetris-nes",
+                      title: "\u00A0",
+                      componentId: "tetris-nes",
+                      isMaximized: true,
+                    });
+                  }
+                }}
+                title={isTetrisPaused ? "In pausa" : ""}
+                className={cn(
+                  "h-7 px-2 rounded-md flex items-center gap-1.5 text-xs font-bold whitespace-nowrap shrink-0 cursor-pointer border transition-all mr-0.5",
+                  isTetrisFocused
+                    ? "bg-slate-800 text-white border-slate-500 shadow-sm"
+                    : isTetrisPaused
+                    ? "bg-amber-500/15 text-amber-200 border-amber-500/50 animate-pulse"
+                    : "bg-transparent text-slate-200 border-transparent hover:bg-[var(--background)] hover:border-slate-700"
+                )}
+              >
+                <SnesIcon className="w-4 h-4 shrink-0" />
+              </button>
+            );
+          })()}
           {visibleModules.map((mod) => {
             const matchingWindows = windows.filter(
               (w) => w.componentId === mod.componentId || w.id === mod.id

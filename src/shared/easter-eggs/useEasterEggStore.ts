@@ -58,6 +58,18 @@ interface EasterEggStore {
   hitMarioBlock: () => void;
   closeMario: () => void;
 
+  // Arcade / SNES Hub state (sblocco in memoria per la sessione app corrente)
+  isTetrisSessionActive: boolean;
+  isTetrisPaused: boolean;
+  isArcadeUnlocked: boolean;
+  isArcadeLockedOut: boolean;
+  openTetrisSession: () => void;
+  closeTetrisSession: () => void;
+  setTetrisPaused: (paused: boolean) => void;
+  unlockArcade: () => void;
+  lockArcade: () => void;
+  lockoutArcade: () => void;
+
   // Vault Modal state
   isVaultOpen: boolean;
   openVault: () => void;
@@ -139,6 +151,18 @@ export const useEasterEggStore = create<EasterEggStore>((set) => ({
       marioCoinsCount: Math.min(7, state.marioCoinsCount + 1),
     })),
   closeMario: () => set({ isMarioActive: false, marioCoinsCount: 0 }),
+
+  // Arcade / SNES Hub
+  isTetrisSessionActive: false,
+  isTetrisPaused: false,
+  isArcadeUnlocked: false,
+  isArcadeLockedOut: false,
+  openTetrisSession: () => set({ isTetrisSessionActive: true }),
+  closeTetrisSession: () => set({ isTetrisSessionActive: false, isTetrisPaused: false }),
+  setTetrisPaused: (paused: boolean) => set({ isTetrisPaused: paused }),
+  unlockArcade: () => set({ isArcadeUnlocked: true, isArcadeLockedOut: false }),
+  lockArcade: () => set({ isArcadeUnlocked: false, isTetrisPaused: false }),
+  lockoutArcade: () => set({ isArcadeUnlocked: false, isArcadeLockedOut: true }),
 
   isVaultOpen: false,
   openVault: () => set({ isVaultOpen: true }),

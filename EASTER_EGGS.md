@@ -148,3 +148,24 @@ Qualsiasi nuova sessione o chat potrà fare riferimento a questo file per conosc
   - Continuando a cliccare su "Dashboard" (o sul blocco stesso) per far uscire le monete fino a 7 volte.
   - Testabile anche dal **Vault**.
 
+---
+
+### 9. 🟦 Tetris NES Classic (Nintendo 1989)
+* **Titolo:** *Tetris A-Type (Stile CTWC)*
+* **Stato:** ✅ **ATTIVO E FUNZIONANTE**
+* **Cosa succede:**
+  - Si apre come **vera pagina/finestra dedicata** (non popup) e nella **topbar in alto a sinistra** compare l'icona a 4 colori dello **SNES**.
+  - Versione **100% NES puro** (`NES CLASSIC`, `game_id = 'tetris_nes'`): Nintendo Rotation System, gravità NTSC 60 fps, DAS autentico, livelli 0–19 con cambio palette colori, *STATISTICS* dei 7 pezzi, *TOP / SCORE / NEXT / LEVEL / LINES*, **niente hold, niente ghost piece, niente hard drop**.
+  - Versione **Modern Guideline / SRS** (`MODERN SRS`): include due sotto-modalità — **`40L SPRINT`** (`game_id = 'tetris_sprint40'`, cronometro al millisecondo, `PPS`, `40 righe`, quick restart con `R`) e **`MARATHON`** (`game_id = 'tetris_modern'`). Feature complete: *7-bag*, **Hold** (`C`/`Shift`), **Ghost piece**, **Hard drop** (`Spazio` con scia e micro-bounce), **5 pezzi Next**, sfondo a scacchiera, particelle e audio tattile con combo crescente, *Lock delay* (0,5s), **SRS Wall-Kick**, **T-Spin**, **Combo** e **Back-to-Back**.
+  - Selettore rapido **`NES CLASSIC` / `MODERN SRS`** nell'header interno della pagina.
+  - **Audio chiptune Web Audio API** (*Korobeiniki* + effetti 8-bit locali/offline) con tasto Muto.
+  - **Pausa automatica al cambio pagina**: cambiando finestra la partita resta viva e va in pausa; in `NES CLASSIC` pausa/riprendi con **Spazio**, in `MODERN SRS` pausa con **P** (ripresa con **P** o **Spazio**).
+  - **Classifica Top 10 Arcade su Supabase**: tabella unica multi-gioco `public.arcade_scores` (due classifiche separate grazie a `game_id`, script in `src/features/settings/data-import/supabaseArcadeScores.sql`), nome libero fino a 10 caratteri, più record permessi per giocatore, con fallback automatico locale se offline.
+* **Come si attiva:**
+  - Clicca sull'icona a 4 colori **SNES** sempre presente nella topbar in alto a sinistra.
+  - La pagina si apre completamente **nera** (senza scritte né pulsanti).
+  - Premi **7 volte [Invio]** per far comparire una casella di testo minimale.
+  - Digita **`play`** e premi **[Invio]** per sbloccare la libreria giochi (con le copertine di **Tetris Classic** e **Tetris Modern**).
+  - Dopo **5 tentativi errati**, la casella si chiude e la pagina resta nera fino al riavvio del programma.
+  - Lanciabile direttamente anche dal **Vault**.
+

@@ -372,7 +372,12 @@ export const useWindowStore = create<WindowState>((set, get) => ({
     set((state) => ({
       windows: state.windows.map((w) => {
         if (w.id !== id) return w;
-        const nextTitle = title && title.trim() ? title.trim() : (w.baseTitle || w.title);
+        const nextTitle =
+          title === "\u00A0"
+            ? "\u00A0"
+            : title && title.trim()
+            ? title.trim()
+            : (w.baseTitle || w.title);
         if (nextTitle === w.title) return w;
         return { ...w, title: nextTitle };
       }),

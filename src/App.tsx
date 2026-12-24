@@ -47,6 +47,7 @@ const SuperMarioOverlay = lazy(() => import("@/shared/easter-eggs/SuperMarioOver
 const MetalSlugOverlay = lazy(() => import("@/shared/easter-eggs/MetalSlugOverlay").then((module) => ({ default: module.MetalSlugOverlay })));
 const Ff7VictoryOverlay = lazy(() => import("@/shared/easter-eggs/Ff7VictoryOverlay").then((module) => ({ default: module.Ff7VictoryOverlay })));
 const MgsAlertOverlay = lazy(() => import("@/shared/easter-eggs/MgsAlertOverlay").then((module) => ({ default: module.MgsAlertOverlay })));
+const TetrisPage = lazy(() => import("@/shared/easter-eggs/tetris/TetrisPage").then((module) => ({ default: module.TetrisPage })));
 
 function renderLazyPage(page: ReactNode) {
   return (
@@ -488,6 +489,9 @@ export function App() {
   const renderWindowContent = (componentId: string, windowId: string) => {
     if (!currentUser) {
       return null;
+    }
+    if (componentId === "tetris-nes") {
+      return renderLazyPage(<TetrisPage windowId={windowId} />);
     }
     if (!isPageAllowedForUser(currentUser, componentId)) {
       return (
