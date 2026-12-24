@@ -7,16 +7,30 @@ import { deduplicateDestinations } from "../utils/destinationUtils";
 interface ClientDestinationsTabProps {
   destinations: ClientDestination[];
   onChangeDestinations: (destinations: ClientDestination[]) => void;
+  onPendingDraftChange?: (draft: { citta: string; luogo: string; note: string } | null) => void;
 }
 
 export const ClientDestinationsTab: React.FC<ClientDestinationsTabProps> = ({
   destinations,
   onChangeDestinations,
+  onPendingDraftChange,
 }) => {
   const [draftCitta, setDraftCitta] = useState("");
   const [draftLuogo, setDraftLuogo] = useState("");
   const [draftNote, setDraftNote] = useState("");
   const draftCittaRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (!onPendingDraftChange) return;
+    const citta = draftCitta.trim().toUpperCase();
+    const luogo = draftLuogo.trim().toUpperCase();
+    const note = draftNote.trim();
+    if (!citta && !luogo && !note) {
+      onPendingDraftChange(null);
+    } else {
+      onPendingDraftChange({ citta, luogo, note });
+    }
+  }, [draftCitta, draftLuogo, draftNote, onPendingDraftChange]);
 
   // Drag & drop tramite Pointer Events (funziona al 100% in WebView2, Tauri e browser)
   const [draggingIndex, setDraggingIndex] = useState<number | null>(null);

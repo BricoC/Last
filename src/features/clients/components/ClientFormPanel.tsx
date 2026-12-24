@@ -1,4 +1,4 @@
-import React, { FormEvent, useState, useEffect } from "react";
+import React, { FormEvent, useState, useEffect, useRef } from "react";
 import {
   X,
   Plus,
@@ -139,6 +139,8 @@ export const ClientFormPanel: React.FC<ClientFormPanelProps> = ({
     }));
   };
 
+  const pendingDestDraftRef = useRef<{ citta: string; luogo: string; note: string } | null>(null);
+
   const submit = async (e?: FormEvent) => {
     if (e) e.preventDefault();
     if (!values.business_name?.trim()) {
@@ -147,14 +149,29 @@ export const ClientFormPanel: React.FC<ClientFormPanelProps> = ({
       return;
     }
 
+    const pendingDraft = pendingDestDraftRef.current;
+    const nextDestinations = pendingDraft
+      ? [
+          ...(values.destinations || []),
+          {
+            id: crypto.randomUUID(),
+            citta: pendingDraft.citta,
+            luogo: pendingDraft.luogo,
+            note: pendingDraft.note || undefined,
+          },
+        ]
+      : values.destinations;
+
     setSaving(true);
     setError(null);
     try {
       await onSave({
         ...values,
+        destinations: nextDestinations,
         business_name: values.business_name.trim().toUpperCase(),
         id: client?.id,
       });
+      pendingDestDraftRef.current = null;
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : "Salvataggio non riuscito.");
     } finally {
@@ -548,6 +565,9 @@ export const ClientFormPanel: React.FC<ClientFormPanelProps> = ({
             <ClientDestinationsTab
               destinations={values.destinations || []}
               onChangeDestinations={(d) => change("destinations", d)}
+              onPendingDraftChange={(draft) => {
+                pendingDestDraftRef.current = draft;
+              }}
             />
           )}
 
