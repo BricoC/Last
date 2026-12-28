@@ -61,4 +61,5 @@ jobs:
         uses: taiki-e/install-action@cargo-audit
 
       - name: Run Cargo Security Audit
-        run: cargo audit -f src-tauri/Cargo.lock
+        # RUSTSEC-2026-0724 riguarda zbus (D-Bus, solo Linux), non applicabile alla build Windows
+        run: cargo audit -f src-tauri/Cargo.lock --ignore RUSTSEC-2026-0724
