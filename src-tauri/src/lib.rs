@@ -156,6 +156,47 @@ fn save_file_base64_to_desktop(filename: String, base64_content: String) -> Resu
     Ok(file_path.to_string_lossy().to_string())
 }
 
+#[tauri::command]
+fn save_file_base64_to_folder(
+    folder_path: String,
+    filename: String,
+    base64_content: String,
+) -> Result<String, String> {
+    use base64::prelude::*;
+    use std::path::Path;
+
+    let trimmed = folder_path.trim();
+    if trimmed.is_empty() {
+        return Err("Nessuna cartella di destinazione configurata nelle Impostazioni.".to_string());
+    }
+    let base_dir = Path::new(trimmed);
+    for component in base_dir.components() {
+        if matches!(component, std::path::Component::ParentDir) {
+            return Err("Percorso cartella con '..' non consentito".to_string());
+        }
+    }
+
+    let file_path = sanitize_safe_output_path(base_dir, &filename)?;
+    validate_allowed_extension(&file_path, ALLOWED_OUTPUT_EXTENSIONS)?;
+    if let Some(parent) = file_path.parent() {
+        fs::create_dir_all(parent).map_err(|e| format!("Errore creazione cartella: {}", e))?;
+    }
+
+    let clean_base64 = if let Some(idx) = base64_content.find(";base64,") {
+        &base64_content[idx + 8..]
+    } else {
+        &base64_content
+    };
+
+    let decoded = BASE64_STANDARD
+        .decode(clean_base64)
+        .map_err(|e| format!("Errore decodifica base64: {}", e))?;
+    fs::write(&file_path, decoded)
+        .map_err(|e| format!("Errore nel salvataggio del file: {}", e))?;
+
+    Ok(file_path.to_string_lossy().to_string())
+}
+
 #[derive(serde::Serialize, serde::Deserialize)]
 pub struct ExcelFileInfo {
     pub filename: String,
@@ -839,6 +880,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             save_file_to_desktop,
             save_file_base64_to_desktop,
+            save_file_base64_to_folder,
             save_pdf_to_desktop,
             save_temp_file,
             print_ddt_silent,

@@ -7,6 +7,7 @@ import {
   AlertTriangle,
   X,
   FolderArchive,
+  FolderCog,
   Minimize2,
   Ban,
 } from "lucide-react";
@@ -15,8 +16,14 @@ import {
 } from "../services/ddtMonthlyReportDataService";
 import type { MonthSummaryCount } from "../services/ddtReportTypes";
 import { useDdtBatchExportStore } from "../stores/useDdtBatchExportStore";
+import { loadFolderPathsConfig } from "@/features/settings/services/folderPathsSettings";
 import { useEasterEggStore } from "@/shared/easter-eggs/useEasterEggStore";
+import { useEscClose } from "@/shared/hooks/useEscClose";
 import { cn } from "@/shared/utils/cn";
+
+interface ModalMonthItem extends MonthSummaryCount {
+  year: number;
+}
 
 export interface DDTMonthlyReportModalProps {
   isOpen?: boolean;
@@ -41,10 +48,22 @@ export const DDTMonthlyReportModal: React.FC<DDTMonthlyReportModalProps> = ({
     cancelExport,
     startExportOnlyExcel,
     startExportFullPackage,
+    startExportToSettingsFolder,
   } = useDdtBatchExportStore();
 
   const isVisible = propIsOpen !== undefined ? propIsOpen || storeIsOpen : storeIsOpen;
   const currentYear = propYear ?? storeYear ?? new Date().getFullYear();
+
+  const [settingsReportsDir, setSettingsReportsDir] = useState<string>(
+    () => loadFolderPathsConfig().ddtMonthlyReportsDir
+  );
+
+  useEffect(() => {
+    const syncFolder = () => setSettingsReportsDir(loadFolderPathsConfig().ddtMonthlyReportsDir);
+    if (isVisible) syncFolder();
+    window.addEventListener("folder-paths-updated", syncFolder);
+    return () => window.removeEventListener("folder-paths-updated", syncFolder);
+  }, [isVisible]);
 
   // Easter Egg Final Fantasy VII (Victory Fanfare al completamento del report)
   const { triggerFf7 } = useEasterEggStore();
@@ -59,14 +78,29 @@ export const DDTMonthlyReportModal: React.FC<DDTMonthlyReportModalProps> = ({
     closeModal();
   };
 
-  const [counts, setCounts] = useState<MonthSummaryCount[]>([]);
+  useEscClose(isVisible, handleClose);
+
+  const [counts, setCounts] = useState<ModalMonthItem[]>([]);
   const [isLoadingCounts, setIsLoadingCounts] = useState(false);
 
   useEffect(() => {
     if (isVisible) {
       setIsLoadingCounts(true);
-      void getDdtMonthlyCounts(currentYear)
-        .then((data) => setCounts(data))
+      const prevYear = currentYear - 1;
+      void Promise.all([
+        getDdtMonthlyCounts(prevYear),
+        getDdtMonthlyCounts(currentYear),
+      ])
+        .then(([prevData, currData]) => {
+          const prevLast3: ModalMonthItem[] = prevData
+            .filter((m) => m.month >= 10)
+            .map((m) => ({ ...m, year: prevYear }));
+          const currAll: ModalMonthItem[] = currData.map((m) => ({
+            ...m,
+            year: currentYear,
+          }));
+          setCounts([...prevLast3, ...currAll]);
+        })
         .catch((err) => console.error("Errore caricamento conteggi mensili DDT:", err))
         .finally(() => setIsLoadingCounts(false));
     }
@@ -83,16 +117,16 @@ export const DDTMonthlyReportModal: React.FC<DDTMonthlyReportModalProps> = ({
         if (e.target === e.currentTarget) handleClose();
       }}
     >
-      <div className="w-full max-w-lg bg-[#0f172a] border border-emerald-500/40 rounded-xl shadow-2xl p-4 flex flex-col space-y-3.5">
+      <div className="w-full max-w-3xl bg-[#0f172a] border border-emerald-500/40 rounded-xl shadow-2xl p-4 flex flex-col space-y-2.5">
         {/* Testata Modale */}
-        <div className="flex items-center justify-between border-b border-slate-700/80 pb-2.5">
+        <div className="flex items-center justify-between border-b border-slate-700/80 pb-2">
           <div className="flex items-center space-x-2">
             <div className="p-1.5 rounded-lg bg-emerald-500/20 text-emerald-400 border border-emerald-500/30">
               <FileSpreadsheet className="w-4 h-4" />
             </div>
             <div>
               <h3 className="text-sm font-bold text-white tracking-wide">
-                Report Excel & Archivio PDF Mesi ({currentYear})
+                Report Excel & Archivio PDF Mesi (Ott–Dic {currentYear - 1} + {currentYear})
               </h3>
             </div>
           </div>
@@ -153,6 +187,8 @@ export const DDTMonthlyReportModal: React.FC<DDTMonthlyReportModalProps> = ({
               <span className="font-bold text-purple-200">
                 {exportType === "excel_only"
                   ? `Generazione file Excel ${progress.monthName} ${progress.year}`
+                  : exportType === "settings_package"
+                  ? `Creazione cartella "${String(progress.month).padStart(2, "0")}. ${progress.monthName}"`
                   : `Creazione cartella "${String(progress.month).padStart(2, "0")}. ${progress.monthName} ${progress.year}"`}
               </span>
               <span className="font-mono font-bold text-purple-300">
@@ -200,88 +236,129 @@ export const DDTMonthlyReportModal: React.FC<DDTMonthlyReportModalProps> = ({
             <span>Lettura archivio DDT in corso...</span>
           </div>
         ) : (
-          /* Lista dei 12 Mesi */
-          <div className="max-h-96 overflow-y-auto space-y-1.5 pr-1 custom-scrollbar">
-            {counts.map((item) => {
+          /* Lista completa: ultimi 3 mesi anno precedente + 12 mesi anno corrente (senza scrollbar) */
+          <div className="space-y-1">
+            {counts.map((item, idx) => {
               const hasData = item.count > 0;
-              const isWorkingThisMonth = isExporting && progress?.month === item.month;
+              const isWorkingThisMonth =
+                isExporting && progress?.year === item.year && progress?.month === item.month;
               const isWorkingThisBatch = isWorkingThisMonth && exportType === "full_package";
+              const isWorkingThisSettings = isWorkingThisMonth && exportType === "settings_package";
               const isWorkingThisExcel = isWorkingThisMonth && exportType === "excel_only";
+              const isPrevYear = item.year < currentYear;
+              const showYearDivider = idx > 0 && counts[idx - 1].year !== item.year;
 
               return (
-                <div
-                  key={item.month}
-                  className={cn(
-                    "flex items-center justify-between p-2 rounded-lg text-xs transition-colors",
-                    hasData
-                      ? "bg-[#1e293b]/80 border border-slate-700/50 hover:border-slate-600"
-                      : "bg-[#1e293b]/30 border border-transparent text-slate-500 opacity-60"
-                  )}
-                >
-                  <div className="flex items-center space-x-2">
-                    <span className={cn("font-bold text-xs", hasData ? "text-white" : "text-slate-500")}>
-                      {item.name}
-                    </span>
-                    <span
-                      className={cn(
-                        "text-[10px] px-2 py-0.5 rounded-full font-mono font-bold",
-                        hasData
-                          ? "bg-emerald-500/20 text-emerald-300 border border-emerald-500/30"
-                          : "bg-slate-800 text-slate-600"
-                      )}
-                    >
-                      {item.count} DDT
-                    </span>
-                  </div>
-
-                  {hasData ? (
-                    <div className="flex items-center space-x-1.5">
-                      {/* Opzione 1: Cartella Completa sul Desktop (Cartella Mese con Excel + Sottocartella PDF) */}
-                      <button
-                        type="button"
-                        disabled={isExporting}
-                        onClick={() => startExportFullPackage(currentYear, item.month)}
-                        className={cn(
-                          "px-2.5 py-1 rounded text-xs font-bold flex items-center space-x-1.5 transition-all shadow-sm",
-                          isWorkingThisBatch
-                            ? "bg-purple-600 text-white"
-                            : "bg-purple-600/20 hover:bg-purple-600/30 text-purple-300 border border-purple-500/40 disabled:opacity-40"
-                        )}
-                        title={`Crea cartella sul Desktop con Report Excel e tutti i ${item.count} file PDF in background`}
-                      >
-                        {isWorkingThisBatch ? (
-                          <LoaderCircle className="w-3.5 h-3.5 animate-spin" />
-                        ) : (
-                          <FolderArchive className="w-3.5 h-3.5 text-purple-300" />
-                        )}
-                        <span>Cartella (Excel + PDF)</span>
-                      </button>
-
-                      {/* Opzione 2: Solo File Excel */}
-                      <button
-                        type="button"
-                        disabled={isExporting}
-                        onClick={() => startExportOnlyExcel(currentYear, item.month)}
-                        className={cn(
-                          "px-2 py-1 rounded text-xs font-semibold flex items-center space-x-1 transition-all",
-                          isWorkingThisExcel
-                            ? "bg-emerald-600 text-white"
-                            : "bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700 disabled:opacity-40"
-                        )}
-                        title={`Scarica solo il file Excel per ${item.name}`}
-                      >
-                        {isWorkingThisExcel ? (
-                          <LoaderCircle className="w-3 h-3 animate-spin" />
-                        ) : (
-                          <Download className="w-3 h-3 text-emerald-400" />
-                        )}
-                        <span>Solo Excel</span>
-                      </button>
+                <React.Fragment key={`${item.year}-${item.month}`}>
+                  {showYearDivider && (
+                    <div className="flex items-center gap-2 py-0.5">
+                      <div className="h-px flex-1 bg-slate-700/70" />
+                      <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                        Anno {item.year}
+                      </span>
+                      <div className="h-px flex-1 bg-slate-700/70" />
                     </div>
-                  ) : (
-                    <span className="text-[11px] text-slate-500 italic pr-2">Nessun DDT</span>
                   )}
-                </div>
+                  <div
+                    className={cn(
+                      "flex items-center justify-between px-2.5 py-1 rounded-lg text-xs transition-colors",
+                      hasData
+                        ? isPrevYear
+                          ? "bg-[#1e293b]/55 border border-slate-700/50 hover:border-slate-600"
+                          : "bg-[#1e293b]/80 border border-slate-700/50 hover:border-slate-600"
+                        : "bg-[#1e293b]/30 border border-transparent text-slate-500 opacity-60"
+                    )}
+                  >
+                    <div className="flex items-center space-x-2">
+                      <span className={cn("font-bold text-xs min-w-[100px]", hasData ? "text-white" : "text-slate-500")}>
+                        {item.name}{isPrevYear ? ` ${item.year}` : ""}
+                      </span>
+                      <span
+                        className={cn(
+                          "text-[10px] px-2 py-0.5 rounded-full font-mono font-bold",
+                          hasData
+                            ? "bg-emerald-500/20 text-emerald-300 border border-emerald-500/30"
+                            : "bg-slate-800 text-slate-600"
+                        )}
+                      >
+                        {item.count} DDT
+                      </span>
+                    </div>
+
+                    {hasData ? (
+                      <div className="flex items-center space-x-1.5">
+                        {/* Opzione 1: PDF + Excel Desktop (Arancione) */}
+                        <button
+                          type="button"
+                          disabled={isExporting}
+                          onClick={() => startExportFullPackage(item.year, item.month)}
+                          className={cn(
+                            "px-2.5 py-1 rounded text-xs font-bold flex items-center space-x-1.5 transition-all shadow-sm",
+                            isWorkingThisBatch
+                              ? "bg-orange-600 text-white"
+                              : "bg-orange-500/20 hover:bg-orange-500/30 text-orange-300 border border-orange-500/40 disabled:opacity-40"
+                          )}
+                          title={`Crea cartella sul Desktop con Report Excel e tutti i ${item.count} file PDF (${item.name} ${item.year})`}
+                        >
+                          {isWorkingThisBatch ? (
+                            <LoaderCircle className="w-3.5 h-3.5 animate-spin" />
+                          ) : (
+                            <FolderArchive className="w-3.5 h-3.5 text-orange-300" />
+                          )}
+                          <span>PDF + Excel Desktop</span>
+                        </button>
+
+                        {/* Opzione 2: Solo Excel (Rosso) */}
+                        <button
+                          type="button"
+                          disabled={isExporting}
+                          onClick={() => startExportOnlyExcel(item.year, item.month)}
+                          className={cn(
+                            "px-2.5 py-1 rounded text-xs font-bold flex items-center space-x-1 transition-all",
+                            isWorkingThisExcel
+                              ? "bg-red-600 text-white"
+                              : "bg-red-500/20 hover:bg-red-500/30 text-red-300 border border-red-500/40 disabled:opacity-40"
+                          )}
+                          title={`Scarica solo il file Excel per ${item.name} ${item.year}`}
+                        >
+                          {isWorkingThisExcel ? (
+                            <LoaderCircle className="w-3 h-3 animate-spin" />
+                          ) : (
+                            <Download className="w-3 h-3 text-red-300" />
+                          )}
+                          <span>Solo Excel</span>
+                        </button>
+
+                        {/* Opzione 3: Automatic — Cartella configurata in Impostazioni (Verde) */}
+                        <button
+                          type="button"
+                          disabled={isExporting}
+                          onClick={() => startExportToSettingsFolder(item.year, item.month)}
+                          className={cn(
+                            "px-2.5 py-1 rounded text-xs font-bold flex items-center space-x-1.5 transition-all shadow-sm",
+                            isWorkingThisSettings
+                              ? "bg-emerald-600 text-white"
+                              : "bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-300 border border-emerald-500/40 disabled:opacity-40"
+                          )}
+                          title={
+                            settingsReportsDir
+                              ? `Automatic: crea Report Excel e tutti i ${item.count} PDF in ${settingsReportsDir}`
+                              : "Configura la cartella in Impostazioni → Percorsi Cartelle (Cartella Report DDT Mensili)"
+                          }
+                        >
+                          {isWorkingThisSettings ? (
+                            <LoaderCircle className="w-3.5 h-3.5 animate-spin" />
+                          ) : (
+                            <FolderCog className="w-3.5 h-3.5 text-emerald-300" />
+                          )}
+                          <span>Automatic</span>
+                        </button>
+                      </div>
+                    ) : (
+                      <span className="text-[11px] text-slate-500 italic pr-2">Nessun DDT</span>
+                    )}
+                  </div>
+                </React.Fragment>
               );
             })}
           </div>

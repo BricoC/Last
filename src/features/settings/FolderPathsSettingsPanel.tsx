@@ -35,6 +35,12 @@ const FOLDER_FIELDS: FieldSpec[] = [
     placeholder: "Es. C:\\OneDrive\\Last\\ordini",
     isFolder: true,
   },
+  {
+    key: "ddtMonthlyReportsDir",
+    label: "Cartella Report DDT Mensili (Excel + PDF)",
+    placeholder: "Es. C:\\OneDrive\\Last\\report-ddt",
+    isFolder: true,
+  },
 ];
 
 export const FolderPathsSettingsPanel: React.FC = () => {

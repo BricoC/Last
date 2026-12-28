@@ -5,6 +5,7 @@ export interface FolderPathsConfig {
   supplierPriceListsDir: string;
   offersAttachmentsDir: string;
   clientOrdersDir: string;
+  ddtMonthlyReportsDir: string;
 }
 
 export const DEFAULT_OFFERS_ATTACHMENTS_DIR = "";
@@ -13,6 +14,7 @@ export const DEFAULT_FOLDER_PATHS_CONFIG: FolderPathsConfig = {
   supplierPriceListsDir: "",
   offersAttachmentsDir: DEFAULT_OFFERS_ATTACHMENTS_DIR,
   clientOrdersDir: "",
+  ddtMonthlyReportsDir: "",
 };
 
 export function loadFolderPathsConfig(): FolderPathsConfig {
@@ -27,6 +29,7 @@ export function loadFolderPathsConfig(): FolderPathsConfig {
       supplierPriceListsDir: (parsed.supplierPriceListsDir ?? legacySupplier).trim(),
       offersAttachmentsDir: (parsed.offersAttachmentsDir ?? DEFAULT_OFFERS_ATTACHMENTS_DIR).trim(),
       clientOrdersDir: (parsed.clientOrdersDir ?? "").trim(),
+      ddtMonthlyReportsDir: (parsed.ddtMonthlyReportsDir ?? "").trim(),
     };
   } catch {
     return { ...DEFAULT_FOLDER_PATHS_CONFIG };
@@ -38,6 +41,7 @@ export function saveFolderPathsConfig(next: FolderPathsConfig): FolderPathsConfi
     supplierPriceListsDir: next.supplierPriceListsDir.trim(),
     offersAttachmentsDir: next.offersAttachmentsDir.trim(),
     clientOrdersDir: (next.clientOrdersDir ?? "").trim(),
+    ddtMonthlyReportsDir: (next.ddtMonthlyReportsDir ?? "").trim(),
   };
   if (typeof localStorage !== "undefined") {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(clean));

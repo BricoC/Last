@@ -1,4 +1,33 @@
 import { invoke } from "@tauri-apps/api/core";
+function uint8ArrayToBase64(content: Uint8Array): string {
+  let binary = "";
+  const len = content.byteLength;
+  const chunkSize = 0x8000;
+  for (let i = 0; i < len; i += chunkSize) {
+    binary += String.fromCharCode.apply(
+      null,
+      content.subarray(i, Math.min(i + chunkSize, len)) as unknown as number[]
+    );
+  }
+  return btoa(binary);
+}
+
+/**
+ * Salva il file report (Excel o PDF) dentro una cartella specifica scelta dall'utente nelle Impostazioni.
+ */
+export async function saveReportToFolder(
+  folderPath: string,
+  filename: string,
+  content: Uint8Array | string
+): Promise<string> {
+  const base64Content = typeof content === "string" ? content : uint8ArrayToBase64(content);
+  return await invoke<string>("save_file_base64_to_folder", {
+    folderPath,
+    filename,
+    base64Content,
+  });
+}
+
 /**
  * Salva il file Excel generato direttamente sul Desktop dell'utente (usando Tauri)
  * oppure tramite download classico nel browser.
@@ -16,16 +45,7 @@ export async function saveReportToDesktop(
     }
 
     try {
-      let binary = "";
-      const len = content.byteLength;
-      const chunkSize = 0x8000;
-      for (let i = 0; i < len; i += chunkSize) {
-        binary += String.fromCharCode.apply(
-          null,
-          content.subarray(i, Math.min(i + chunkSize, len)) as any
-        );
-      }
-      const base64Content = btoa(binary);
+      const base64Content = uint8ArrayToBase64(content);
       return await invoke<string>("save_file_base64_to_desktop", {
         filename,
         base64Content,

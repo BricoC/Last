@@ -14,7 +14,7 @@ export interface BatchProgressInfo {
 
 interface DdtBatchExportState {
   isExporting: boolean;
-  exportType: "excel_only" | "full_package" | null;
+  exportType: "excel_only" | "full_package" | "settings_package" | null;
   progress: BatchProgressInfo | null;
   successMsg: string | null;
   errorMsg: string | null;
@@ -29,7 +29,8 @@ interface DdtBatchExportState {
   dismissToast: () => void;
   cancelExport: () => void;
   startExportOnlyExcel: (year: number, month: number) => Promise<void>;
-  startExportFullPackage: (year: number, month: number) => Promise<void>;
+  startExportFullPackage: (year: number, month: number, targetFolder?: string) => Promise<void>;
+  startExportToSettingsFolder: (year: number, month: number) => Promise<void>;
 }
 
 export const useDdtBatchExportStore = create<DdtBatchExportState>((set, get) => ({
@@ -126,14 +127,32 @@ export const useDdtBatchExportStore = create<DdtBatchExportState>((set, get) => 
     }
   },
 
-  startExportFullPackage: async (year: number, month: number) => {
+  startExportToSettingsFolder: async (year: number, month: number) => {
+    const { loadFolderPathsConfig } = await import("@/features/settings/services/folderPathsSettings");
+    const targetFolder = loadFolderPathsConfig().ddtMonthlyReportsDir.trim();
+    if (!targetFolder) {
+      set({
+        errorMsg:
+          "Configura prima la \"Cartella Report DDT Mensili (Excel + PDF)\" in Impostazioni → Percorsi Cartelle.",
+      });
+      return;
+    }
+    await get().startExportFullPackage(year, month, targetFolder);
+  },
+
+  startExportFullPackage: async (year: number, month: number, targetFolder?: string) => {
     const monthName = ITALIAN_MONTH_NAMES[month - 1] || `Mese ${month}`;
     const monthPadded = String(month).padStart(2, "0");
-    const folderName = `${monthPadded}. ${monthName} ${year}`;
+    const trimmedTarget = targetFolder?.trim() || "";
+    const isCustomFolder = trimmedTarget.length > 0;
+    const folderName = isCustomFolder
+      ? `${monthPadded}. ${monthName}`
+      : `${monthPadded}. ${monthName} ${year}`;
+    const destinationLabel = isCustomFolder ? `nella cartella "${trimmedTarget}"` : "sul Desktop";
 
     set({
       isExporting: true,
-      exportType: "full_package",
+      exportType: isCustomFolder ? "settings_package" : "full_package",
       cancelRequested: false,
       errorMsg: null,
       successMsg: null,
@@ -157,6 +176,11 @@ export const useDdtBatchExportStore = create<DdtBatchExportState>((set, get) => 
         import("@/features/settings/companySettingsRepository"),
         import("@/shared/utils/a4PdfCapture"),
       ]);
+      const saveFile = (relativePath: string, content: Uint8Array | string) =>
+        isCustomFolder
+          ? desktopService.saveReportToFolder(trimmedTarget, relativePath, content)
+          : desktopService.saveReportToDesktop(relativePath, content);
+
       // 1. Genera file Excel
       const excelRes = await excelService.generateDdtMonthlyExcelReport(year, month);
       if (get().cancelRequested) {
@@ -170,7 +194,7 @@ export const useDdtBatchExportStore = create<DdtBatchExportState>((set, get) => 
         return;
       }
 
-      await desktopService.saveReportToDesktop(`${folderName}/${excelRes.filename}`, excelRes.buffer);
+      await saveFile(`${folderName}/${excelRes.filename}`, excelRes.buffer);
 
       // 2. Pre-carica i dati aziendali una sola volta in cache e recupera tutti i DDT del mese
       await companySettings.getCompanySettings();
@@ -183,7 +207,7 @@ export const useDdtBatchExportStore = create<DdtBatchExportState>((set, get) => 
           progress: null,
           exportType: null,
           batchRenderDoc: null,
-          successMsg: `Cartella creata sul Desktop con Report Excel (${monthName} ${year}). Nessun DDT presente.`,
+          successMsg: `Cartella creata ${destinationLabel} con Report Excel (${monthName} ${year}). Nessun DDT presente.`,
         });
         return;
       }
@@ -242,7 +266,7 @@ export const useDdtBatchExportStore = create<DdtBatchExportState>((set, get) => 
             quality: 0.92,
           });
           const pdfFilename = exportManager.formatDdtPdfFilename(doc);
-          await desktopService.saveReportToDesktop(`${folderName}/PDF/${pdfFilename}`, pdfBase64);
+          await saveFile(`${folderName}/PDF/${pdfFilename}`, pdfBase64);
         }
 
         // Cede il controllo al Main Thread JS tra un documento e l'altro
@@ -254,7 +278,7 @@ export const useDdtBatchExportStore = create<DdtBatchExportState>((set, get) => 
         isExporting: false,
         exportType: null,
         progress: null,
-        successMsg: `Cartella creata sul Desktop: "${folderName}" con Report Excel e ${total} file PDF!`,
+        successMsg: `Cartella creata ${destinationLabel}: "${folderName}" con Report Excel e ${total} file PDF!`,
       });
 
       setTimeout(() => {
