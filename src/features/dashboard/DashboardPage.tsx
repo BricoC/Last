@@ -352,13 +352,24 @@ export const DashboardPage: React.FC = () => {
     }
   };
 
+  const handleSelectYearsCapped = (years: number[]) => {
+    const capped = [...new Set(years)].sort((a, b) => b - a).slice(0, 4);
+    if (capped.length > 0) {
+      setSelectedYears(capped);
+    }
+  };
+
   const handleToggleYear = (yr: number) => {
     if (selectedYears.includes(yr)) {
       if (selectedYears.length > 1) {
         setSelectedYears(selectedYears.filter((y) => y !== yr));
       }
-    } else {
+    } else if (selectedYears.length < 4) {
       setSelectedYears([...selectedYears, yr].sort((a, b) => b - a));
+    } else {
+      // Mantiene al massimo 4 anni sul grafico sostituendo il più vecchio selezionato
+      const next = [...selectedYears].sort((a, b) => b - a).slice(0, 3);
+      setSelectedYears([...next, yr].sort((a, b) => b - a));
     }
   };
 
@@ -554,7 +565,7 @@ export const DashboardPage: React.FC = () => {
           availableYears={data?.availableYears}
           selectedYears={selectedYears}
           onToggleYear={handleToggleYear}
-          onSelectYears={setSelectedYears}
+          onSelectYears={handleSelectYearsCapped}
           ribaInfo={ribaInfo}
           onOpenRibaModal={() => setIsRibaModalOpen(true)}
           onOpenArticleHistory={() => handleOpenArticleHistory("")}
