@@ -1,9 +1,9 @@
-name: "Supabase Keep-Alive (ogni 4 giorni)"
+name: "Supabase Keep-Alive (ogni 3 giorni)"
 
 on:
   schedule:
-    # Ogni 4 giorni alle 09:00 UTC (10:00 CET / 11:00 CEST)
-    - cron: "0 9 */4 * *"
+    # Ogni 3 giorni alle 09:00 UTC (10:00 CET / 11:00 CEST)
+    - cron: "0 9 */3 * *"
   # Permette di lanciarlo manualmente da GitHub → Actions per testarlo
   workflow_dispatch:
 
