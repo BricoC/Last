@@ -23,16 +23,22 @@ jobs:
             exit 1
           fi
 
+          # Normalizza eventuale trailing slash o /rest/v1 già presente nel Secret
           BASE_URL="${SUPABASE_URL%/}"
-          STATUS=$(curl -sS -o /dev/null -w "%{http_code}" \
+          BASE_URL="${BASE_URL%/rest/v1}"
+          BASE_URL="${BASE_URL%/}"
+
+          STATUS=$(curl -sS -o /tmp/sb_resp.txt -w "%{http_code}" \
             -H "apikey: $SUPABASE_ANON_KEY" \
             -H "Authorization: Bearer $SUPABASE_ANON_KEY" \
-            "$BASE_URL/rest/v1/")
+            "$BASE_URL/auth/v1/health")
 
-          echo "Risposta HTTP da Supabase: $STATUS"
+          echo "Risposta HTTP da Supabase (/auth/v1/health): $STATUS"
           if [ "$STATUS" -ge 200 ] && [ "$STATUS" -lt 400 ]; then
             echo "Supabase è attivo."
           else
             echo "Attenzione: risposta inattesa da Supabase ($STATUS)."
+            cat /tmp/sb_resp.txt
+            echo ""
             exit 1
           fi
