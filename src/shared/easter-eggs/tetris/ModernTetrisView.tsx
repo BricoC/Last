@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Cloud, HardDrive, Pause, RefreshCw, Timer, Trophy, Zap } from "lucide-react";
+import { Cloud, HardDrive, Pause, RefreshCw, Timer, Trophy, X, Zap } from "lucide-react";
 import {
   type ArcadeScoreEntry,
   fetchArcadeLeaderboard,
@@ -86,6 +86,12 @@ interface ModernState {
   backToBack: boolean;
   tetrises: number;
   tspins: number;
+  allClears: number;
+  b2bChain: number;
+  maxB2bChain: number;
+  holds: number;
+  keysPressed: number;
+  pauses: number;
   gravityAccMs: number;
   lockAccMs: number;
   lockResets: number;
@@ -104,6 +110,7 @@ interface ModernState {
   bounceY: number;
   shakeX: number;
   shakeIntensity: number;
+  visualProgress: number;
 }
 
 function formatTimerMs(ms: number): string {
@@ -141,6 +148,12 @@ function createInitialModernState(): ModernState {
     backToBack: false,
     tetrises: 0,
     tspins: 0,
+    allClears: 0,
+    b2bChain: 0,
+    maxB2bChain: 0,
+    holds: 0,
+    keysPressed: 0,
+    pauses: 0,
     gravityAccMs: 0,
     lockAccMs: 0,
     lockResets: 0,
@@ -158,6 +171,7 @@ function createInitialModernState(): ModernState {
     bounceY: 0,
     shakeX: 0,
     shakeIntensity: 0,
+    visualProgress: 0,
   };
 }
 
@@ -174,21 +188,57 @@ function drawModernTile(
   ctx.globalAlpha = alpha;
   const pad = 1;
   const w = size - pad * 2;
-  const r = Math.max(2, Math.floor(size * 0.14));
+  const r = Math.max(2, Math.floor(size * 0.16));
 
+  // Bordo esterno scuro/profondo per staccare i blocchi sul campo
   ctx.fillStyle = c.dark;
   ctx.beginPath();
   ctx.roundRect(x + pad, y + pad, w, w, r);
   ctx.fill();
 
-  ctx.fillStyle = c.base;
+  // Corpo con gradiente verticale morbido (effetto vetro/acrilico)
+  const inset = Math.max(1.5, size * 0.06);
+  const iw = w - inset * 2;
+  const grad = ctx.createLinearGradient(0, y + pad, 0, y + pad + w);
+  grad.addColorStop(0, c.light);
+  grad.addColorStop(0.28, c.base);
+  grad.addColorStop(1, c.dark);
+  ctx.fillStyle = grad;
   ctx.beginPath();
-  ctx.roundRect(x + pad + 2, y + pad + 2, w - 4, w - 4, Math.max(1, r - 1));
+  ctx.roundRect(x + pad + inset, y + pad + inset, iw, iw, Math.max(1, r - 1));
   ctx.fill();
 
-  ctx.fillStyle = c.light;
+  // Faccia interna piatta per leggibilità pulita
+  const coreInset = Math.max(3, size * 0.15);
+  const cw = w - coreInset * 2;
+  if (cw > 2) {
+    ctx.fillStyle = c.base;
+    ctx.globalAlpha = alpha * 0.82;
+    ctx.beginPath();
+    ctx.roundRect(x + pad + coreInset, y + pad + coreInset, cw, cw, Math.max(1, r - 2));
+    ctx.fill();
+  }
+
+  // Riflesso superiore lucido
   ctx.globalAlpha = alpha * 0.55;
-  ctx.fillRect(x + pad + 4, y + pad + 3, w - 8, Math.max(2, Math.floor(size * 0.14)));
+  ctx.fillStyle = "#ffffff";
+  ctx.beginPath();
+  ctx.roundRect(
+    x + pad + Math.max(2.5, size * 0.12),
+    y + pad + Math.max(2, size * 0.09),
+    Math.max(2, w - Math.max(5, size * 0.24)),
+    Math.max(1.5, Math.floor(size * 0.11)),
+    2
+  );
+  ctx.fill();
+
+  // Micro-highlight bordo superiore sinistro
+  ctx.globalAlpha = alpha * 0.35;
+  ctx.strokeStyle = "#ffffff";
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.roundRect(x + pad + 0.5, y + pad + 0.5, w - 1, w - 1, r);
+  ctx.stroke();
 
   ctx.restore();
 }
@@ -202,13 +252,22 @@ function drawGhostTile(
 ): void {
   const c = MODERN_COLORS[pieceType];
   ctx.save();
+  const pad = 2;
+  const w = size - pad * 2;
+  const r = Math.max(2, Math.floor(size * 0.14));
+
   ctx.fillStyle = c.base;
-  ctx.globalAlpha = 0.16;
-  ctx.fillRect(x + 2, y + 2, size - 4, size - 4);
-  ctx.globalAlpha = 0.72;
+  ctx.globalAlpha = 0.12;
+  ctx.beginPath();
+  ctx.roundRect(x + pad, y + pad, w, w, r);
+  ctx.fill();
+
+  ctx.globalAlpha = 0.78;
   ctx.strokeStyle = c.light;
-  ctx.lineWidth = 2;
-  ctx.strokeRect(x + 2.5, y + 2.5, size - 5, size - 5);
+  ctx.lineWidth = 1.75;
+  ctx.beginPath();
+  ctx.roundRect(x + pad + 0.5, y + pad + 0.5, w - 1, w - 1, r);
+  ctx.stroke();
   ctx.restore();
 }
 
@@ -308,17 +367,23 @@ export const ModernTetrisView: React.FC<ModernTetrisViewProps> = ({
   const [isSubmittingScore, setIsSubmittingScore] = useState(false);
   const [scoreSavedMsg, setScoreSavedMsg] = useState<string | null>(null);
   const [hasSavedCurrentRun, setHasSavedCurrentRun] = useState(false);
+  const [selectedEntry, setSelectedEntry] = useState<{
+    entry: ArcadeScoreEntry;
+    rank: number;
+  } | null>(null);
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const boardWrapRef = useRef<HTMLDivElement | null>(null);
   const stateRef = useRef<ModernState>(createInitialModernState());
   const phaseRef = useRef<ModernPhase>("menu");
   const subModeRef = useRef<ModernSubMode>(subMode);
+  const selectedEntryRef = useRef<{ entry: ArcadeScoreEntry; rank: number } | null>(null);
   const calloutTimerRef = useRef<number | null>(null);
   const lastHudTimerPushRef = useRef<number>(0);
 
   phaseRef.current = phase;
   subModeRef.current = subMode;
+  selectedEntryRef.current = selectedEntry;
 
   useEffect(() => {
     onPhaseChange(phase === "finished" ? "gameover" : phase);
@@ -408,12 +473,58 @@ export const ModernTetrisView: React.FC<ModernTetrisViewProps> = ({
 
     const s = stateRef.current;
 
-    // Sfondo a scacchiera stile TETR.IO (molto più leggibile delle linee grigie)
+    // Sfondo a scacchiera stile TETR.IO con profondità e vignettatura morbida
     for (let r = 0; r < MODERN_ROWS; r++) {
       for (let c = 0; c < MODERN_COLS; c++) {
-        ctx.fillStyle = (r + c) % 2 === 0 ? "#090d16" : "#0e1422";
+        ctx.fillStyle = (r + c) % 2 === 0 ? "#080d18" : "#0d1424";
         ctx.fillRect(c * TILE, r * TILE, TILE, TILE);
       }
+    }
+    const vig = ctx.createRadialGradient(CW / 2, CH * 0.42, CW * 0.25, CW / 2, CH / 2, CH * 0.68);
+    vig.addColorStop(0, "rgba(255,255,255,0.03)");
+    vig.addColorStop(1, "rgba(0,0,0,0.38)");
+    ctx.fillStyle = vig;
+    ctx.fillRect(0, 0, CW, CH);
+
+    // Linea obiettivo e area di completamento che scende (stile TETR.IO)
+    if (subModeRef.current === "sprint40" && s.visualProgress > 0.001 && phaseRef.current !== "menu") {
+      const lineY = Math.min(CH, Math.max(0, s.visualProgress * CH));
+      // Velatura calda sopra la linea di avanzamento
+      ctx.save();
+      const grad = ctx.createLinearGradient(0, 0, 0, lineY);
+      grad.addColorStop(0, "rgba(245, 158, 11, 0.03)");
+      grad.addColorStop(1, "rgba(245, 158, 11, 0.14)");
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, CW, lineY);
+
+      // Linea orizzontale luminosa
+      ctx.strokeStyle = s.visualProgress >= 0.999 ? "#34d399" : "#f59e0b";
+      ctx.lineWidth = 2;
+      ctx.shadowColor = s.visualProgress >= 0.999 ? "rgba(52,211,153,0.8)" : "rgba(245,158,11,0.75)";
+      ctx.shadowBlur = 8;
+      ctx.beginPath();
+      ctx.moveTo(0, lineY);
+      ctx.lineTo(CW, lineY);
+      ctx.stroke();
+
+      // Triangolini laterali stile TETR.IO
+      ctx.shadowBlur = 0;
+      ctx.fillStyle = s.visualProgress >= 0.999 ? "#6ee7b7" : "#fbbf24";
+      const tri = 6;
+      ctx.beginPath();
+      ctx.moveTo(0, lineY - tri);
+      ctx.lineTo(tri * 1.4, lineY);
+      ctx.lineTo(0, lineY + tri);
+      ctx.closePath();
+      ctx.fill();
+
+      ctx.beginPath();
+      ctx.moveTo(CW, lineY - tri);
+      ctx.lineTo(CW - tri * 1.4, lineY);
+      ctx.lineTo(CW, lineY + tri);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
     }
 
     // Hard drop glowing trails
@@ -516,6 +627,7 @@ export const ModernTetrisView: React.FC<ModernTetrisViewProps> = ({
     s.dasElapsedMs = 0;
     s.arrElapsedMs = 0;
     s.softDropActive = false;
+    s.pauses += 1;
     tetrisAudio.pauseMusic();
     if (!bySwitch) tetrisAudio.sfxPause();
     setPausedBySwitch(bySwitch);
@@ -549,6 +661,7 @@ export const ModernTetrisView: React.FC<ModernTetrisViewProps> = ({
     setPausedBySwitch(false);
     setScoreSavedMsg(null);
     setHasSavedCurrentRun(false);
+    setSelectedEntry(null);
     setCallout(null);
     setPhase("playing");
     syncHud();
@@ -565,6 +678,7 @@ export const ModernTetrisView: React.FC<ModernTetrisViewProps> = ({
     setPhase("menu");
     setScoreSavedMsg(null);
     setHasSavedCurrentRun(false);
+    setSelectedEntry(null);
     setCallout(null);
   }, []);
 
@@ -612,8 +726,23 @@ export const ModernTetrisView: React.FC<ModernTetrisViewProps> = ({
         s.score += result.points;
         s.lines += cleared;
         s.backToBack = result.isDifficult;
+        if (result.isDifficult) {
+          s.b2bChain += 1;
+          if (s.b2bChain > s.maxB2bChain) s.maxB2bChain = s.b2bChain;
+        } else {
+          s.b2bChain = 0;
+        }
+        const isAllClear = s.board.every((row) => row.every((cell) => cell === 0));
+        if (isAllClear) {
+          s.allClears += 1;
+        }
 
-        if (result.label) {
+        if (isAllClear) {
+          showCallout(
+            "ALL CLEAR!",
+            result.label ? `${result.label} · +${result.points}` : `+${result.points}`
+          );
+        } else if (result.label) {
           showCallout(
             result.label,
             s.combo > 0 ? `COMBO ×${s.combo} · +${result.points}` : `+${result.points}`
@@ -749,6 +878,7 @@ export const ModernTetrisView: React.FC<ModernTetrisViewProps> = ({
       s.active = spawnModernPiece(swap);
     }
     s.holdUsed = true;
+    s.holds += 1;
     s.grounded = false;
     s.lockAccMs = 0;
     s.lockResets = 0;
@@ -773,6 +903,15 @@ export const ModernTetrisView: React.FC<ModernTetrisViewProps> = ({
       const s = stateRef.current;
 
       // Aggiorna effetti visivi sempre (anche subito dopo game over/finish)
+      const targetProgress =
+        subModeRef.current === "sprint40"
+          ? Math.min(1, s.lines / SPRINT_TARGET_LINES)
+          : 0;
+      s.visualProgress += (targetProgress - s.visualProgress) * Math.min(1, (dt / 1000) * 8);
+      if (Math.abs(targetProgress - s.visualProgress) < 0.0005) {
+        s.visualProgress = targetProgress;
+      }
+
       s.bounceY *= Math.pow(0.002, dt / 1000);
       if (Math.abs(s.bounceY) < 0.08) s.bounceY = 0;
 
@@ -882,6 +1021,21 @@ export const ModernTetrisView: React.FC<ModernTetrisViewProps> = ({
     return () => window.cancelAnimationFrame(rafId);
   }, [draw, lockAndSpawn, syncHud, tryMove]);
 
+  // Chiude il popup statistiche con Esc bloccando lo switch a DDT Studio
+  useEffect(() => {
+    if (!selectedEntry) return;
+    const onEsc = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        e.stopImmediatePropagation();
+        setSelectedEntry(null);
+      }
+    };
+    window.addEventListener("keydown", onEsc, true);
+    return () => window.removeEventListener("keydown", onEsc, true);
+  }, [selectedEntry]);
+
   // Tastiera
   useEffect(() => {
     if (!isWindowFocused) return;
@@ -892,6 +1046,13 @@ export const ModernTetrisView: React.FC<ModernTetrisViewProps> = ({
     };
 
     const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && selectedEntryRef.current) {
+        e.preventDefault();
+        e.stopPropagation();
+        setSelectedEntry(null);
+        return;
+      }
+      if (selectedEntryRef.current) return;
       if (isEditable(e.target)) return;
       const key = e.key;
       const lower = key.toLowerCase();
@@ -937,6 +1098,20 @@ export const ModernTetrisView: React.FC<ModernTetrisViewProps> = ({
 
       const s = stateRef.current;
       s.keysDown.add(key);
+
+      if (
+        key === "ArrowLeft" ||
+        key === "ArrowRight" ||
+        key === "ArrowDown" ||
+        key === "ArrowUp" ||
+        key === " " ||
+        key === "Shift" ||
+        lower === "x" ||
+        lower === "z" ||
+        lower === "c"
+      ) {
+        s.keysPressed += 1;
+      }
 
       if (key === "ArrowLeft") {
         s.dasDir = -1;
@@ -1011,31 +1186,46 @@ export const ModernTetrisView: React.FC<ModernTetrisViewProps> = ({
       // ignore
     }
     try {
+      const s = stateRef.current;
+      const elapsedSec = hud.elapsedMs / 1000;
+      const lpm = elapsedSec > 0 ? (hud.lines / elapsedSec) * 60 : 0;
+      const kpp = hud.piecesPlaced > 0 ? s.keysPressed / hud.piecesPlaced : 0;
+      const kps = elapsedSec > 0 ? s.keysPressed / elapsedSec : 0;
+
       // Per 40L Sprint usiamo score inverso (3.600.000 - time_ms) così il tempo minore è #1!
       const scoreToSave =
         subMode === "sprint40"
           ? Math.max(1, 3_600_000 - Math.floor(hud.elapsedMs))
           : hud.score;
 
+      const commonMetadata = {
+        time_ms: Math.floor(hud.elapsedMs),
+        score: hud.score,
+        level: hud.level,
+        lines: hud.lines,
+        lpm: Number(lpm.toFixed(2)),
+        pieces: hud.piecesPlaced,
+        pps: Number(pps.toFixed(2)),
+        keys_pressed: s.keysPressed,
+        kpp: Number(kpp.toFixed(3)),
+        kps: Number(kps.toFixed(3)),
+        holds: s.holds,
+        tetrises: s.tetrises,
+        tspins: s.tspins,
+        max_combo: s.maxCombo,
+        max_b2b: s.maxB2bChain,
+        all_clears: s.allClears,
+        pauses: s.pauses,
+        arr_ms: MODERN_ARR_MS,
+        das_ms: MODERN_DAS_MS,
+        sdf_ms: MODERN_SOFT_DROP_MS,
+      };
+
       const res = await submitArcadeScore({
         gameId: activeGameId,
         playerName: cleanName,
         score: scoreToSave,
-        metadata:
-          subMode === "sprint40"
-            ? {
-                time_ms: Math.floor(hud.elapsedMs),
-                pieces: hud.piecesPlaced,
-                pps: Number(pps.toFixed(2)),
-                lines: hud.lines,
-              }
-            : {
-                level: hud.level,
-                lines: hud.lines,
-                tetrises: stateRef.current.tetrises,
-                tspins: stateRef.current.tspins,
-                max_combo: stateRef.current.maxCombo,
-              },
+        metadata: commonMetadata,
       });
       setHasSavedCurrentRun(true);
       setScoreSavedMsg(
@@ -1050,25 +1240,36 @@ export const ModernTetrisView: React.FC<ModernTetrisViewProps> = ({
   };
 
   return (
-    <div className="h-full w-full max-w-[1680px] flex items-center justify-center gap-5 xl:gap-7">
+    <div className="relative h-full w-full max-w-[1680px] flex items-center justify-center gap-5 xl:gap-7">
+      {/* Alone ambientale discreto dietro il campo */}
+      <div
+        className="pointer-events-none absolute inset-0 -z-10 transition-opacity duration-500"
+        style={{
+          background:
+            subMode === "sprint40"
+              ? "radial-gradient(ellipse 42% 60% at 46% 50%, rgba(245,158,11,0.11), transparent 72%)"
+              : "radial-gradient(ellipse 42% 60% at 46% 50%, rgba(6,182,212,0.12), transparent 72%)",
+        }}
+      />
+
       {/* Colonna Sinistra: HOLD + Sub-Mode + Live Stats (PPS/Time/Pieces) + Comandi */}
       <div className="w-[220px] xl:w-[255px] max-h-[96%] shrink-0 flex flex-col gap-3">
-        <div className="rounded-xl border-2 border-cyan-500/45 bg-black/90 p-3.5 shadow-xl flex flex-col items-center">
-          <div className="text-xs font-black tracking-[0.22em] text-cyan-300 mb-1.5">
-            HOLD <span className="text-slate-500 font-normal">(C / Shift)</span>
+        <div className="rounded-2xl border border-white/10 bg-[#080d18]/80 backdrop-blur-md p-3.5 shadow-[0_12px_36px_rgba(0,0,0,0.48)] ring-1 ring-inset ring-white/5 flex flex-col items-center">
+          <div className="text-[11px] font-black tracking-[0.24em] text-cyan-300/95 mb-1.5">
+            HOLD <span className="text-slate-500 font-medium tracking-normal">(C / Shift)</span>
           </div>
           <ModernMiniPiece piece={hud.hold} tileSize={22} width={116} height={60} dimmed={hud.holdUsed} />
         </div>
 
         {/* Sub-mode switcher: 40L SPRINT / MARATHON */}
-        <div className="grid grid-cols-2 gap-1 p-1 rounded-lg border border-slate-700 bg-slate-950/90 text-[10px] font-black tracking-wider">
+        <div className="grid grid-cols-2 gap-1 p-1 rounded-xl border border-white/10 bg-[#070b14]/90 backdrop-blur-md shadow-inner text-[10px] font-black tracking-wider">
           <button
             type="button"
             onClick={() => handleSwitchSubMode("sprint40")}
-            className={`py-1.5 rounded flex items-center justify-center gap-1 cursor-pointer transition-colors ${
+            className={`py-2 rounded-lg flex items-center justify-center gap-1 cursor-pointer transition-all ${
               subMode === "sprint40"
-                ? "bg-amber-400 text-black"
-                : "text-slate-400 hover:text-white"
+                ? "bg-gradient-to-b from-amber-300 to-amber-500 text-black shadow-[0_0_16px_rgba(245,158,11,0.4)]"
+                : "text-slate-400 hover:text-white hover:bg-white/5"
             }`}
           >
             <Timer className="w-3 h-3" />
@@ -1077,10 +1278,10 @@ export const ModernTetrisView: React.FC<ModernTetrisViewProps> = ({
           <button
             type="button"
             onClick={() => handleSwitchSubMode("marathon")}
-            className={`py-1.5 rounded flex items-center justify-center gap-1 cursor-pointer transition-colors ${
+            className={`py-2 rounded-lg flex items-center justify-center gap-1 cursor-pointer transition-all ${
               subMode === "marathon"
-                ? "bg-cyan-400 text-black"
-                : "text-slate-400 hover:text-white"
+                ? "bg-gradient-to-b from-cyan-300 to-cyan-500 text-black shadow-[0_0_16px_rgba(6,182,212,0.4)]"
+                : "text-slate-400 hover:text-white hover:bg-white/5"
             }`}
           >
             <Zap className="w-3 h-3" />
@@ -1089,21 +1290,21 @@ export const ModernTetrisView: React.FC<ModernTetrisViewProps> = ({
         </div>
 
         {/* Statistiche live in stile TETR.IO */}
-        <div className="rounded-xl border-2 border-slate-700 bg-black/90 p-3.5 shadow-xl space-y-2 text-xs">
+        <div className="rounded-2xl border border-white/10 bg-[#080d18]/80 backdrop-blur-md p-3.5 shadow-[0_12px_36px_rgba(0,0,0,0.48)] ring-1 ring-inset ring-white/5 space-y-2 text-xs">
           <div className="flex items-baseline justify-between">
-            <span className="text-[10px] tracking-widest text-slate-400 font-bold">TIME</span>
-            <span className="text-base font-black text-white tabular-nums tracking-wider">
+            <span className="text-[10px] tracking-[0.2em] text-slate-400 font-bold">TIME</span>
+            <span className="text-base font-black text-white tabular-nums tracking-wider drop-shadow-[0_0_8px_rgba(255,255,255,0.2)]">
               {formatTimerMs(hud.elapsedMs)}
             </span>
           </div>
           <div className="flex items-baseline justify-between">
-            <span className="text-[10px] tracking-widest text-slate-400 font-bold">PIECES</span>
+            <span className="text-[10px] tracking-[0.2em] text-slate-400 font-bold">PIECES</span>
             <span className="text-sm font-black text-slate-100 tabular-nums">
               {hud.piecesPlaced}{" "}
               <span className="text-[11px] font-bold text-cyan-300">{pps.toFixed(2)}/s</span>
             </span>
           </div>
-          <div className="border-t border-slate-800 pt-2 space-y-1">
+          <div className="border-t border-white/10 pt-2 space-y-1.5">
             <div className="flex justify-between">
               <span className="text-slate-400">Tetrises</span>
               <span className="font-black text-cyan-300 tabular-nums">{hud.tetrises}</span>
@@ -1125,8 +1326,8 @@ export const ModernTetrisView: React.FC<ModernTetrisViewProps> = ({
           </div>
         </div>
 
-        <div className="rounded-xl border-2 border-slate-700 bg-black/90 p-3 shadow-xl text-[11px] leading-relaxed text-slate-400 space-y-1">
-          <div className="font-bold text-slate-200 tracking-wider mb-0.5 text-[10px]">COMANDI</div>
+        <div className="rounded-2xl border border-white/10 bg-[#080d18]/80 backdrop-blur-md p-3.5 shadow-[0_12px_36px_rgba(0,0,0,0.48)] ring-1 ring-inset ring-white/5 text-[11px] leading-relaxed text-slate-400 space-y-1">
+          <div className="font-black text-slate-200 tracking-[0.2em] mb-1 text-[10px]">COMANDI</div>
           <div className="flex justify-between"><span>Muovi</span><kbd className="text-slate-100 font-bold">← →</kbd></div>
           <div className="flex justify-between"><span>Soft / Hard</span><kbd className="text-cyan-300 font-bold">↓ / Spazio</kbd></div>
           <div className="flex justify-between"><span>Ruota</span><kbd className="text-slate-100 font-bold">↑ X / Z</kbd></div>
@@ -1135,16 +1336,17 @@ export const ModernTetrisView: React.FC<ModernTetrisViewProps> = ({
         </div>
       </div>
 
-      {/* Colonna Centrale: Campo 10×20 con bounce, shake, trail e particelle */}
+      {/* Colonna Centrale: Campo 10×20 + Barra di avanzamento laterale */}
+      <div className="relative h-full max-h-[96%] flex items-stretch gap-2 shrink-0">
       <div
         ref={boardWrapRef}
-        className="relative h-full max-h-[96%] aspect-[1/2] rounded-lg p-1.5 bg-[#060911] shadow-2xl shrink-0 will-change-transform"
+        className="relative h-full aspect-[1/2] rounded-xl p-1.5 bg-[#060911] shrink-0 will-change-transform ring-1 ring-inset ring-white/10"
         style={{
-          border: subMode === "sprint40" ? "4px solid #f59e0b" : "4px solid #06b6d4",
+          border: subMode === "sprint40" ? "3px solid rgba(245,158,11,0.92)" : "3px solid rgba(6,182,212,0.92)",
           boxShadow:
             subMode === "sprint40"
-              ? "0 0 40px rgba(245,158,11,0.28)"
-              : "0 0 40px rgba(6,182,212,0.28)",
+              ? "0 0 52px rgba(245,158,11,0.28), 0 20px 50px rgba(0,0,0,0.65)"
+              : "0 0 52px rgba(6,182,212,0.28), 0 20px 50px rgba(0,0,0,0.65)",
         }}
       >
         <canvas ref={canvasRef} width={CW} height={CH} className="block w-full h-full rounded-[2px]" />
@@ -1285,21 +1487,67 @@ export const ModernTetrisView: React.FC<ModernTetrisViewProps> = ({
         )}
       </div>
 
+      {/* Barra verticale progresso righe stile TETR.IO */}
+      {(() => {
+        const isSprint = subMode === "sprint40";
+        const pct = isSprint
+          ? Math.min(100, (hud.lines / SPRINT_TARGET_LINES) * 100)
+          : Math.min(100, ((hud.lines % 10) / 10) * 100);
+        const isDone = isSprint && hud.lines >= SPRINT_TARGET_LINES;
+        return (
+          <div
+            className="relative w-2.5 rounded-full bg-slate-900/90 border border-slate-700/80 overflow-hidden shrink-0 shadow-inner"
+            title={
+              isSprint
+                ? `${Math.min(SPRINT_TARGET_LINES, hud.lines)}/${SPRINT_TARGET_LINES} righe`
+                : `Livello ${hud.level}: ${hud.lines % 10}/10 righe`
+            }
+          >
+            {/* Tacche di riferimento */}
+            {isSprint &&
+              [25, 50, 75].map((mark) => (
+                <div
+                  key={mark}
+                  className="pointer-events-none absolute inset-x-0 h-px bg-slate-600/60 z-10"
+                  style={{ bottom: `${mark}%` }}
+                />
+              ))}
+            <div
+              className="absolute inset-x-0 bottom-0 rounded-full transition-[height] duration-300 ease-out"
+              style={{
+                height: `${pct}%`,
+                background: isSprint
+                  ? isDone
+                    ? "linear-gradient(to top, #059669, #34d399, #a7f3d0)"
+                    : "linear-gradient(to top, #c2410c, #f59e0b, #fde047)"
+                  : "linear-gradient(to top, #0e7490, #06b6d4, #67e8f9)",
+                boxShadow: isSprint
+                  ? isDone
+                    ? "0 0 12px rgba(52,211,153,0.75)"
+                    : "0 0 12px rgba(245,158,11,0.65)"
+                  : "0 0 10px rgba(6,182,212,0.55)",
+              }}
+            />
+          </div>
+        );
+      })()}
+      </div>
+
       {/* Colonna Destra: SCORE/TARGET + LEVEL/LINES + 5 NEXT */}
       <div className="w-[210px] xl:w-[245px] max-h-[96%] shrink-0 flex flex-col gap-3.5">
-        <div className="rounded-xl border-2 border-slate-600 bg-black/90 p-3.5 shadow-xl space-y-2.5">
+        <div className="rounded-2xl border border-white/10 bg-[#080d18]/80 backdrop-blur-md p-4 shadow-[0_12px_36px_rgba(0,0,0,0.48)] ring-1 ring-inset ring-white/5 space-y-2.5">
           {subMode === "sprint40" ? (
             <>
               <div>
-                <div className="text-[11px] font-bold tracking-[0.2em] text-amber-300">LINES</div>
-                <div className="text-3xl font-black tracking-widest text-white tabular-nums">
+                <div className="text-[10px] font-black tracking-[0.22em] text-amber-300/90">LINES</div>
+                <div className="text-3xl font-black tracking-widest text-white tabular-nums drop-shadow-[0_0_10px_rgba(245,158,11,0.2)]">
                   {Math.min(SPRINT_TARGET_LINES, hud.lines)}
                   <span className="text-lg text-slate-500">/{SPRINT_TARGET_LINES}</span>
                 </div>
               </div>
-              <div className="border-t border-slate-800 pt-2">
-                <div className="text-[11px] font-bold tracking-[0.2em] text-slate-400">BEST TIME</div>
-                <div className="text-xl font-black tracking-wider text-emerald-300 tabular-nums">
+              <div className="border-t border-white/10 pt-2.5">
+                <div className="text-[10px] font-black tracking-[0.22em] text-slate-400">BEST TIME</div>
+                <div className="text-xl font-black tracking-wider text-emerald-300 tabular-nums drop-shadow-[0_0_10px_rgba(52,211,153,0.25)]">
                   {leaderboard[0]?.metadata?.time_ms
                     ? formatTimerMs(Number(leaderboard[0].metadata.time_ms))
                     : "--:--.---"}
@@ -1309,13 +1557,13 @@ export const ModernTetrisView: React.FC<ModernTetrisViewProps> = ({
           ) : (
             <>
               <div>
-                <div className="text-[11px] font-bold tracking-[0.2em] text-slate-400">TOP</div>
+                <div className="text-[10px] font-black tracking-[0.22em] text-slate-400">TOP</div>
                 <div className="text-2xl xl:text-3xl font-black tracking-widest text-amber-300 tabular-nums">
                   {formatScore6(topScore)}
                 </div>
               </div>
-              <div className="border-t border-slate-800 pt-2">
-                <div className="text-[11px] font-bold tracking-[0.2em] text-slate-400">SCORE</div>
+              <div className="border-t border-white/10 pt-2.5">
+                <div className="text-[10px] font-black tracking-[0.22em] text-slate-400">SCORE</div>
                 <div className="text-2xl xl:text-3xl font-black tracking-widest text-white tabular-nums">
                   {formatScore6(hud.score)}
                 </div>
@@ -1325,15 +1573,15 @@ export const ModernTetrisView: React.FC<ModernTetrisViewProps> = ({
         </div>
 
         {subMode === "marathon" && (
-          <div className="rounded-xl border-2 border-slate-600 bg-black/90 p-3 shadow-xl grid grid-cols-2 gap-2 text-center">
+          <div className="rounded-2xl border border-white/10 bg-[#080d18]/80 backdrop-blur-md p-3.5 shadow-[0_12px_36px_rgba(0,0,0,0.48)] ring-1 ring-inset ring-white/5 grid grid-cols-2 gap-2 text-center">
             <div>
-              <div className="text-[10px] font-bold tracking-[0.15em] text-slate-400">LEVEL</div>
+              <div className="text-[10px] font-black tracking-[0.18em] text-slate-400">LEVEL</div>
               <div className="text-2xl font-black text-cyan-300 tabular-nums">
                 {formatLevel2(hud.level)}
               </div>
             </div>
             <div>
-              <div className="text-[10px] font-bold tracking-[0.15em] text-slate-400">LINES</div>
+              <div className="text-[10px] font-black tracking-[0.18em] text-slate-400">LINES</div>
               <div className="text-2xl font-black text-emerald-300 tabular-nums">
                 {formatLines3(hud.lines)}
               </div>
@@ -1341,8 +1589,8 @@ export const ModernTetrisView: React.FC<ModernTetrisViewProps> = ({
           </div>
         )}
 
-        <div className="rounded-xl border-2 border-slate-600 bg-black/90 p-3 shadow-xl flex flex-col items-center gap-1.5 overflow-hidden">
-          <div className="text-[11px] font-bold tracking-[0.22em] text-slate-400 mb-0.5">NEXT</div>
+        <div className="rounded-2xl border border-white/10 bg-[#080d18]/80 backdrop-blur-md p-3.5 shadow-[0_12px_36px_rgba(0,0,0,0.48)] ring-1 ring-inset ring-white/5 flex flex-col items-center gap-1.5 overflow-hidden">
+          <div className="text-[10px] font-black tracking-[0.24em] text-slate-400 mb-0.5">NEXT</div>
           {hud.next5.map((p, idx) => (
             <ModernMiniPiece
               key={`${idx}-${p}`}
@@ -1357,8 +1605,8 @@ export const ModernTetrisView: React.FC<ModernTetrisViewProps> = ({
       </div>
 
       {/* Quarta Colonna: Leaderboard TOP 10 */}
-      <div className="w-[270px] xl:w-[320px] max-h-[96%] shrink-0 rounded-xl border-2 border-slate-700 bg-[#0d111a] p-4 shadow-xl flex flex-col">
-        <div className="flex items-center justify-between gap-2 pb-2.5 mb-2.5 border-b border-slate-800 shrink-0">
+      <div className="w-[270px] xl:w-[320px] max-h-[96%] shrink-0 rounded-2xl border border-white/10 bg-[#080d18]/82 backdrop-blur-md p-4 shadow-[0_12px_36px_rgba(0,0,0,0.48)] ring-1 ring-inset ring-white/5 flex flex-col">
+        <div className="flex items-center justify-between gap-2 pb-2.5 mb-2.5 border-b border-white/10 shrink-0">
           <div className="flex items-center gap-2">
             <Trophy className={`w-4 h-4 ${subMode === "sprint40" ? "text-amber-400" : "text-cyan-400"}`} />
             <span className="text-sm font-black tracking-[0.14em] text-white">
@@ -1408,18 +1656,21 @@ export const ModernTetrisView: React.FC<ModernTetrisViewProps> = ({
               const lns = meta.lines !== undefined ? Number(meta.lines) : null;
               const dateLabel = formatArcadeScoreDate(entry.created_at);
               return (
-                <div
+                <button
+                  type="button"
                   key={entry.id || `${idx}-${entry.player_name}`}
-                  className={`flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-xs ${
+                  onClick={() => setSelectedEntry({ entry, rank: idx + 1 })}
+                  title="Clicca per vedere le statistiche della partita"
+                  className={`w-full text-left flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-xs cursor-pointer transition-all hover:brightness-125 ${
                     idx === 0
                       ? subMode === "sprint40"
-                        ? "bg-amber-500/15 border border-amber-500/35"
-                        : "bg-cyan-500/15 border border-cyan-500/35"
+                        ? "bg-amber-500/15 border border-amber-500/35 hover:border-amber-400/70"
+                        : "bg-cyan-500/15 border border-cyan-500/35 hover:border-cyan-400/70"
                       : idx === 1
-                      ? "bg-slate-400/10 border border-slate-500/30"
+                      ? "bg-slate-400/10 border border-slate-500/30 hover:border-slate-400/70"
                       : idx === 2
-                      ? "bg-orange-700/15 border border-orange-600/30"
-                      : "bg-slate-900/60 border border-slate-800/80"
+                      ? "bg-orange-700/15 border border-orange-600/30 hover:border-orange-500/70"
+                      : "bg-slate-900/60 border border-slate-800/80 hover:border-slate-600"
                   }`}
                 >
                   <span
@@ -1455,7 +1706,7 @@ export const ModernTetrisView: React.FC<ModernTetrisViewProps> = ({
                       ? formatTimerMs(timeMs)
                       : formatScore6(entry.score)}
                   </span>
-                </div>
+                </button>
               );
             })}
           </div>
@@ -1467,6 +1718,268 @@ export const ModernTetrisView: React.FC<ModernTetrisViewProps> = ({
           </div>
         )}
       </div>
+
+      {/* Popup Statistiche Record */}
+      {selectedEntry && (() => {
+        const { entry, rank } = selectedEntry;
+        const meta = (entry.metadata ?? {}) as Record<string, unknown>;
+        const readNum = (key: string): number | null => {
+          const val = meta[key];
+          if (val === undefined || val === null || val === "") return null;
+          const n = Number(val);
+          return Number.isFinite(n) ? n : null;
+        };
+
+        const timeMs =
+          readNum("time_ms") ??
+          (subMode === "sprint40" && entry.score > 0 && entry.score < 3_600_000
+            ? 3_600_000 - entry.score
+            : null);
+        const pieces = readNum("pieces");
+        const entryPps =
+          readNum("pps") ??
+          (pieces !== null && timeMs !== null && timeMs > 0
+            ? pieces / (timeMs / 1000)
+            : null);
+        const keysPressed = readNum("keys_pressed");
+        const kpp =
+          readNum("kpp") ??
+          (keysPressed !== null && pieces !== null && pieces > 0
+            ? keysPressed / pieces
+            : null);
+        const kps =
+          readNum("kps") ??
+          (keysPressed !== null && timeMs !== null && timeMs > 0
+            ? keysPressed / (timeMs / 1000)
+            : null);
+        const holds = readNum("holds");
+        const entryScore =
+          readNum("score") ?? (subMode === "marathon" ? entry.score : null);
+        const lines = readNum("lines");
+        const lpm =
+          readNum("lpm") ??
+          (lines !== null && timeMs !== null && timeMs > 0
+            ? (lines / (timeMs / 1000)) * 60
+            : null);
+        const tetrises = readNum("tetrises");
+        const tspins = readNum("tspins");
+        const maxCombo = readNum("max_combo");
+        const maxB2b = readNum("max_b2b");
+        const allClears = readNum("all_clears");
+        const pauses = readNum("pauses");
+        const arrMs = readNum("arr_ms");
+        const dasMs = readNum("das_ms");
+        const sdfMs = readNum("sdf_ms");
+
+        const msToFrames = (ms: number) => (ms / (1000 / 60)).toFixed(1);
+
+        const rows: Array<{ label: string; value: string; accent?: string }> = [
+          {
+            label: "PIECES PLACED",
+            value: pieces !== null ? pieces.toLocaleString("en-US") : "—",
+          },
+          {
+            label: "PIECES PER SECOND",
+            value: entryPps !== null ? entryPps.toFixed(2) : "—",
+            accent: entryPps !== null ? "text-cyan-300" : undefined,
+          },
+          {
+            label: "KEYS PRESSED",
+            value: keysPressed !== null ? keysPressed.toLocaleString("en-US") : "—",
+          },
+          {
+            label: "KEYS PER PIECE",
+            value: kpp !== null ? kpp.toFixed(3) : "—",
+          },
+          {
+            label: "KEYS PER SECOND",
+            value: kps !== null ? kps.toFixed(3) : "—",
+          },
+          {
+            label: "HOLDS",
+            value: holds !== null ? String(holds) : "—",
+          },
+          {
+            label: "SCORE",
+            value: entryScore !== null ? entryScore.toLocaleString("en-US") : "—",
+          },
+          {
+            label: "TIME",
+            value: timeMs !== null ? formatTimerMs(timeMs) : "—",
+            accent: timeMs !== null ? "text-emerald-300" : undefined,
+          },
+          {
+            label: "LINES",
+            value: lines !== null ? String(lines) : "—",
+          },
+          {
+            label: "LINES PER MINUTE",
+            value: lpm !== null ? lpm.toFixed(2) : "—",
+          },
+          {
+            label: "TETRISES",
+            value: tetrises !== null ? String(tetrises) : "—",
+          },
+          {
+            label: "T-SPINS",
+            value: tspins !== null ? String(tspins) : "—",
+            accent: tspins !== null && tspins > 0 ? "text-purple-300" : undefined,
+          },
+          {
+            label: "MAXIMUM COMBO",
+            value: maxCombo !== null ? String(maxCombo) : "—",
+          },
+          {
+            label: "MAXIMUM BACK-TO-BACK CHAIN",
+            value: maxB2b !== null ? String(maxB2b) : "—",
+          },
+          {
+            label: "ALL CLEARS",
+            value: allClears !== null ? String(allClears) : "—",
+            accent: allClears !== null && allClears > 0 ? "text-amber-300" : undefined,
+          },
+          {
+            label: "PAUSES",
+            value: pauses !== null ? String(pauses) : "—",
+            accent: pauses !== null && pauses > 0 ? "text-amber-300" : undefined,
+          },
+        ];
+
+        const hasOldMetadata = keysPressed === null && holds === null && maxB2b === null;
+        const dateLabel = formatArcadeScoreDate(entry.created_at);
+
+        return (
+          <div
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm p-4"
+            onClick={() => setSelectedEntry(null)}
+          >
+            <div
+              className="w-full max-w-[540px] max-h-[90vh] flex flex-col rounded-xl border-2 border-slate-700 bg-[#0d111a] shadow-2xl overflow-hidden"
+              onClick={(e) => e.stopPropagation()}
+            >
+              {/* Header */}
+              <div className="flex items-center justify-between gap-3 px-5 py-3.5 border-b border-slate-800 bg-black/40 shrink-0">
+                <div className="flex items-center gap-3 min-w-0">
+                  <span
+                    className={`w-7 h-7 rounded-md flex items-center justify-center text-xs font-black tabular-nums shrink-0 ${
+                      rank === 1
+                        ? subMode === "sprint40"
+                          ? "bg-amber-400 text-black"
+                          : "bg-cyan-400 text-black"
+                        : rank === 2
+                        ? "bg-slate-300 text-black"
+                        : rank === 3
+                        ? "bg-orange-500 text-black"
+                        : "bg-slate-800 text-slate-300"
+                    }`}
+                  >
+                    #{rank}
+                  </span>
+                  <div className="min-w-0">
+                    <div className="text-base font-black tracking-[0.12em] text-white truncate">
+                      {entry.player_name}
+                    </div>
+                    <div className="text-[11px] text-slate-400">
+                      {subMode === "sprint40" ? "40L SPRINT" : "MARATHON"}
+                      {dateLabel ? ` · ${dateLabel}` : ""}
+                    </div>
+                  </div>
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  <kbd className="hidden sm:inline-block px-1.5 py-0.5 text-[10px] font-bold text-slate-400 bg-slate-900 border border-slate-700 rounded">
+                    ESC
+                  </kbd>
+                  <button
+                    type="button"
+                    onClick={() => setSelectedEntry(null)}
+                    className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 cursor-pointer transition-colors"
+                    title="Chiudi (Esc)"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+              </div>
+
+              {/* Lista statistiche */}
+              <div className="overflow-y-auto px-5 py-3.5 space-y-3">
+                <div className="rounded-lg border border-slate-800 bg-black/40 divide-y divide-slate-800/80">
+                  {rows.map((row) => (
+                    <div
+                      key={row.label}
+                      className="flex items-center justify-between gap-4 px-3.5 py-1.5 text-xs"
+                    >
+                      <span className="font-bold tracking-[0.08em] text-slate-400">
+                        {row.label}
+                      </span>
+                      <span
+                        className={`font-black tabular-nums text-[13px] ${
+                          row.accent ?? "text-slate-100"
+                        }`}
+                      >
+                        {row.value}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+
+                {/* Handling */}
+                <div className="rounded-lg border border-slate-800 bg-black/40 p-3">
+                  <div className="text-[10px] font-black tracking-[0.18em] text-slate-400 mb-2">
+                    HANDLING
+                  </div>
+                  <div className="grid grid-cols-3 gap-2 text-center">
+                    <div className="rounded bg-slate-900/70 border border-slate-800/80 py-2 px-1">
+                      <div className="text-[10px] font-bold tracking-widest text-slate-500">
+                        ARR
+                      </div>
+                      <div className="text-sm font-black text-white tabular-nums mt-0.5">
+                        {arrMs !== null ? `${msToFrames(arrMs)}F` : "—"}
+                      </div>
+                      {arrMs !== null && (
+                        <div className="text-[10px] text-slate-500 tabular-nums">
+                          {arrMs}ms
+                        </div>
+                      )}
+                    </div>
+                    <div className="rounded bg-slate-900/70 border border-slate-800/80 py-2 px-1">
+                      <div className="text-[10px] font-bold tracking-widest text-slate-500">
+                        DAS
+                      </div>
+                      <div className="text-sm font-black text-white tabular-nums mt-0.5">
+                        {dasMs !== null ? `${msToFrames(dasMs)}F` : "—"}
+                      </div>
+                      {dasMs !== null && (
+                        <div className="text-[10px] text-slate-500 tabular-nums">
+                          {dasMs}ms
+                        </div>
+                      )}
+                    </div>
+                    <div className="rounded bg-slate-900/70 border border-slate-800/80 py-2 px-1">
+                      <div className="text-[10px] font-bold tracking-widest text-slate-500">
+                        SDF
+                      </div>
+                      <div className="text-sm font-black text-white tabular-nums mt-0.5">
+                        {sdfMs !== null ? `${msToFrames(sdfMs)}F` : "—"}
+                      </div>
+                      {sdfMs !== null && (
+                        <div className="text-[10px] text-slate-500 tabular-nums">
+                          {sdfMs}ms
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                </div>
+
+                {hasOldMetadata && (
+                  <div className="text-[11px] text-slate-500 text-center">
+                    I record salvati prima di questo aggiornamento mostrano solo i dati disponibili al momento del salvataggio.
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+        );
+      })()}
     </div>
   );
 };

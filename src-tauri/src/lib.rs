@@ -539,38 +539,66 @@ if ([string]::IsNullOrWhiteSpace($targetPrinter)) {{
 [string[]]$imagePaths = @((_d '{paths_b64}') -split "`n" | ForEach-Object {{ $_.Trim() }} | Where-Object {{ $_ -ne '' }})
 $copies = {actual_copies}
 
+# Precarica ogni immagine una sola volta e costruisce la coda collazionata (Copia 1: p1..pN, Copia 2: p1..pN, ...)
+$loadedImages = @{{}}
+$printQueue = New-Object System.Collections.Generic.List[string]
+foreach ($imgPath in $imagePaths) {{
+    if (Test-Path -LiteralPath $imgPath) {{
+        $loadedImages[$imgPath] = [System.Drawing.Image]::FromFile($imgPath)
+    }}
+}}
 for ($copyIdx = 1; $copyIdx -le $copies; $copyIdx++) {{
     foreach ($imgPath in $imagePaths) {{
-        $doc = New-Object System.Drawing.Printing.PrintDocument
-        $doc.PrinterSettings.PrinterName = $targetPrinter
-        $doc.PrintController = New-Object System.Drawing.Printing.StandardPrintController
-        $doc.DefaultPageSettings.Margins = New-Object System.Drawing.Printing.Margins(0, 0, 0, 0)
-        $doc.OriginAtMargins = $false
-        $doc.PrinterSettings.Duplex = [System.Drawing.Printing.Duplex]::Simplex
-
-        foreach ($ps in $doc.PrinterSettings.PaperSizes) {{
-            if ($ps.PaperName -like '*A4*') {{
-                $doc.DefaultPageSettings.PaperSize = $ps
-                break
-            }}
+        if ($loadedImages.ContainsKey($imgPath)) {{
+            $printQueue.Add($imgPath)
         }}
+    }}
+}}
 
-        $currentPath = $imgPath
-        $doc.add_PrintPage({{
-            param($sender, $e)
-            if (Test-Path -LiteralPath $currentPath) {{
-                $img = [System.Drawing.Image]::FromFile($currentPath)
-                $hX = $e.PageSettings.HardMarginX
-                $hY = $e.PageSettings.HardMarginY
-                $e.Graphics.TranslateTransform(-$hX, -$hY)
-                $e.Graphics.DrawImage($img, 0, 0, $e.PageBounds.Width, $e.PageBounds.Height)
-                $img.Dispose()
-            }}
-            $e.HasMorePages = $false
-        }}.GetNewClosure())
+if ($printQueue.Count -eq 0) {{
+    [Console]::Error.WriteLine("Nessuna immagine valida trovata per la stampa.")
+    exit 4
+}}
 
-        $doc.Print()
-        $doc.Dispose()
+# Unico PrintDocument / unico job di stampa verso lo spooler Windows
+$doc = New-Object System.Drawing.Printing.PrintDocument
+try {{
+    $doc.PrinterSettings.PrinterName = $targetPrinter
+    $doc.PrinterSettings.Copies = 1
+    $doc.PrintController = New-Object System.Drawing.Printing.StandardPrintController
+    $doc.DefaultPageSettings.Margins = New-Object System.Drawing.Printing.Margins(0, 0, 0, 0)
+    $doc.OriginAtMargins = $false
+    $doc.PrinterSettings.Duplex = [System.Drawing.Printing.Duplex]::Simplex
+
+    foreach ($ps in $doc.PrinterSettings.PaperSizes) {{
+        if ($ps.PaperName -like '*A4*') {{
+            $doc.DefaultPageSettings.PaperSize = $ps
+            break
+        }}
+    }}
+
+    $script:pageIndex = 0
+    $doc.add_PrintPage({{
+        param($sender, $e)
+        $currentPath = $printQueue[$script:pageIndex]
+        $img = $loadedImages[$currentPath]
+        if ($null -ne $img) {{
+            $hX = $e.PageSettings.HardMarginX
+            $hY = $e.PageSettings.HardMarginY
+            $e.Graphics.TranslateTransform(-$hX, -$hY)
+            $e.Graphics.DrawImage($img, 0, 0, $e.PageBounds.Width, $e.PageBounds.Height)
+        }}
+        $script:pageIndex++
+        $e.HasMorePages = ($script:pageIndex -lt $printQueue.Count)
+    }}.GetNewClosure())
+
+    $doc.Print()
+}} finally {{
+    $doc.Dispose()
+    foreach ($img in $loadedImages.Values) {{
+        if ($null -ne $img) {{
+            $img.Dispose()
+        }}
     }}
 }}
 "#

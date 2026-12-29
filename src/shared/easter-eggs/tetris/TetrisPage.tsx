@@ -200,6 +200,7 @@ interface TetrisPageProps {
 export const TetrisPage: React.FC<TetrisPageProps> = ({ windowId }) => {
   const activeWindowId = useWindowStore((s) => s.activeWindowId);
   const currentWin = useWindowStore((s) => s.windows.find((w) => w.id === windowId));
+  const openWindow = useWindowStore((s) => s.openWindow);
   const closeWindow = useWindowStore((s) => s.closeWindow);
   const updateWindowTitle = useWindowStore((s) => s.updateWindowTitle);
   const closeTetrisSession = useEasterEggStore((s) => s.closeTetrisSession);
@@ -821,6 +822,33 @@ export const TetrisPage: React.FC<TetrisPageProps> = ({ windowId }) => {
       window.removeEventListener("keyup", handleKeyUp);
     };
   }, [isArcadeUnlocked, selectedGame, isWindowFocused, pauseGame, resumeGame, startGame, tryMoveHorizontal, tryRotate]);
+
+  // Boss key: Esc mette in pausa il gioco e porta subito la vista su DDT Studio
+  useEffect(() => {
+    if (!isArcadeUnlocked || !isWindowFocused) return;
+    const handleEscapeSwitch = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      e.preventDefault();
+      if (selectedGame === "modern") {
+        modernControlsRef.current?.pause();
+      } else if (selectedGame === "snake") {
+        snakeControlsRef.current?.pause();
+      } else if (selectedGame === "classic") {
+        pauseGame(false);
+      } else {
+        tetrisAudio.pauseMusic();
+      }
+      openWindow({
+        id: "ddt-studio",
+        title: "DDT Studio",
+        componentId: "ddt-studio",
+        iconName: "FileText",
+        isMaximized: true,
+      });
+    };
+    window.addEventListener("keydown", handleEscapeSwitch);
+    return () => window.removeEventListener("keydown", handleEscapeSwitch);
+  }, [isArcadeUnlocked, isWindowFocused, selectedGame, pauseGame, openWindow]);
 
   const handleSaveScore = async (e: React.FormEvent) => {
     e.preventDefault();

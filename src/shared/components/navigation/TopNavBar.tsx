@@ -293,7 +293,6 @@ export const TopNavBar: React.FC = () => {
     isMarioActive,
     triggerMario,
     hitMarioBlock,
-    isTetrisPaused,
   } = useEasterEggStore();
   const dashboardClicksRef = useRef(0);
   const dashboardClickTimerRef = useRef<NodeJS.Timeout | null>(null);
@@ -806,13 +805,11 @@ export const TopNavBar: React.FC = () => {
                     });
                   }
                 }}
-                title={isTetrisPaused ? "In pausa" : ""}
+                title=""
                 className={cn(
                   "h-7 px-2 rounded-md flex items-center gap-1.5 text-xs font-bold whitespace-nowrap shrink-0 cursor-pointer border transition-all mr-0.5",
                   isTetrisFocused
                     ? "bg-slate-800 text-white border-slate-500 shadow-sm"
-                    : isTetrisPaused
-                    ? "bg-amber-500/15 text-amber-200 border-amber-500/50 animate-pulse"
                     : "bg-transparent text-slate-200 border-transparent hover:bg-[var(--background)] hover:border-slate-700"
                 )}
               >
