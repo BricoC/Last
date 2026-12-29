@@ -43,6 +43,8 @@ import {
 import { tetrisAudio } from "./tetrisAudio";
 import { SnesIcon } from "./SnesIcon";
 import { ModernTetrisView } from "./ModernTetrisView";
+import { SnakeView } from "./SnakeView";
+import { Game2048View } from "./Game2048View";
 import { ArcadeHubView, type ArcadeGameId } from "./ArcadeHubView";
 import { BlackScreenParticles } from "./BlackScreenParticles";
 
@@ -227,6 +229,10 @@ export const TetrisPage: React.FC<TetrisPageProps> = ({ windowId }) => {
       updateWindowTitle(windowId, "Arcade");
     } else if (selectedGame === "classic") {
       updateWindowTitle(windowId, "Tetris Classic");
+    } else if (selectedGame === "snake") {
+      updateWindowTitle(windowId, "Snake");
+    } else if (selectedGame === "2048") {
+      updateWindowTitle(windowId, "2048");
     } else {
       updateWindowTitle(windowId, "Tetris Modern");
     }
@@ -234,6 +240,9 @@ export const TetrisPage: React.FC<TetrisPageProps> = ({ windowId }) => {
   const mode: ArcadeGameId = selectedGame ?? "classic";
   const [modernPhase, setModernPhase] = useState<GamePhase>("menu");
   const modernControlsRef = useRef<{ pause: () => void; resume: () => void } | null>(null);
+  const [snakePhase, setSnakePhase] = useState<GamePhase>("menu");
+  const snakeControlsRef = useRef<{ pause: () => void; resume: () => void } | null>(null);
+  const [game2048Phase, setGame2048Phase] = useState<GamePhase>("playing");
 
   const [phase, setPhase] = useState<GamePhase>("menu");
   const [pausedBySwitch, setPausedBySwitch] = useState(false);
@@ -422,6 +431,10 @@ export const TetrisPage: React.FC<TetrisPageProps> = ({ windowId }) => {
     ? "menu"
     : mode === "modern"
     ? modernPhase
+    : mode === "snake"
+    ? snakePhase
+    : mode === "2048"
+    ? game2048Phase
     : phase;
   useEffect(() => {
     setTetrisPausedStore(displayPhase === "paused");
@@ -448,6 +461,8 @@ export const TetrisPage: React.FC<TetrisPageProps> = ({ windowId }) => {
     setPausedBySwitch(false);
     setPhase("menu");
     setModernPhase("menu");
+    setSnakePhase("menu");
+    setGame2048Phase("playing");
     setSelectedGame(nextGame);
   }, []);
 
@@ -901,6 +916,10 @@ export const TetrisPage: React.FC<TetrisPageProps> = ({ windowId }) => {
               ? "ARCADE"
               : selectedGame === "classic"
               ? "TETRIS CLASSIC"
+              : selectedGame === "snake"
+              ? "SNAKE"
+              : selectedGame === "2048"
+              ? "2048"
               : "TETRIS MODERN"}
           </span>
 
@@ -951,26 +970,29 @@ export const TetrisPage: React.FC<TetrisPageProps> = ({ windowId }) => {
                 <span>{isMuted ? "Muto" : "Audio"}</span>
               </button>
 
-              {(displayPhase === "playing" || displayPhase === "paused") && (
+              {mode !== "2048" && (displayPhase === "playing" || displayPhase === "paused") && (
                 <button
                   type="button"
                   onClick={() => {
                     if (mode === "modern") {
                       if (modernPhase === "playing") modernControlsRef.current?.pause();
                       else modernControlsRef.current?.resume();
+                    } else if (mode === "snake") {
+                      if (snakePhase === "playing") snakeControlsRef.current?.pause();
+                      else snakeControlsRef.current?.resume();
                     } else {
                       if (phase === "playing") pauseGame(false);
                       else resumeGame();
                     }
                   }}
                   className="h-7 px-2.5 rounded border border-amber-500/40 bg-amber-500/10 hover:bg-amber-500/20 text-amber-200 text-xs flex items-center gap-1.5 cursor-pointer transition-colors"
-                  title={mode === "modern" ? "Metti in pausa / riprendi (P)" : "Metti in pausa / riprendi (Spazio)"}
+                  title={mode === "modern" || mode === "snake" ? "Metti in pausa / riprendi (P)" : "Metti in pausa / riprendi (Spazio)"}
                 >
                   {displayPhase === "playing" ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
                   <span>
                     {displayPhase === "playing"
-                      ? mode === "modern" ? "Pausa (P)" : "Pausa (Spazio)"
-                      : mode === "modern" ? "Riprendi (P)" : "Riprendi (Spazio)"}
+                      ? mode === "modern" || mode === "snake" ? "Pausa (P)" : "Pausa (Spazio)"
+                      : mode === "modern" || mode === "snake" ? "Riprendi (P)" : "Riprendi (Spazio)"}
                   </span>
                 </button>
               )}
@@ -1001,6 +1023,19 @@ export const TetrisPage: React.FC<TetrisPageProps> = ({ windowId }) => {
             onRegisterControls={(ctrl) => {
               modernControlsRef.current = ctrl;
             }}
+          />
+        ) : selectedGame === "snake" ? (
+          <SnakeView
+            isWindowFocused={isWindowFocused}
+            onPhaseChange={setSnakePhase}
+            onRegisterControls={(ctrl) => {
+              snakeControlsRef.current = ctrl;
+            }}
+          />
+        ) : selectedGame === "2048" ? (
+          <Game2048View
+            isWindowFocused={isWindowFocused}
+            onPhaseChange={setGame2048Phase}
           />
         ) : (
         <div className="h-full w-full max-w-[1680px] flex items-center justify-center gap-5 xl:gap-7">

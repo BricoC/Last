@@ -52,6 +52,7 @@ import { CreateDdtFromOrderModal } from "./components/CreateDdtFromOrderModal";
 import { QuoteQuickViewModal } from "./components/QuoteQuickViewModal";
 import { PdfPreviewModal } from "./components/PdfPreviewModal";
 import { SyncOrderToDdtModal } from "./components/SyncOrderToDdtModal";
+import { ManualLinkDdtModal } from "./components/ManualLinkDdtModal";
 import {
   findOrderDdtSyncCandidates,
   loadKeptOrderDdtRefs,
@@ -169,6 +170,7 @@ export const ClientOrdersPage: React.FC<ClientOrdersPageProps> = () => {
   const [quickViewQuoteId, setQuickViewQuoteId] = useState<string | null>(null);
   const [createDdtOrder, setCreateDdtOrder] = useState<ClientOrder | null>(null);
   const [previewPdfOrder, setPreviewPdfOrder] = useState<ClientOrder | null>(null);
+  const [manualLinkOrder, setManualLinkOrder] = useState<ClientOrder | null>(null);
   const [notesModalOrder, setNotesModalOrder] = useState<ClientOrder | null>(null);
   const [notesDraft, setNotesDraft] = useState("");
   const [savingNotes, setSavingNotes] = useState(false);
@@ -841,6 +843,16 @@ export const ClientOrdersPage: React.FC<ClientOrdersPageProps> = () => {
                       Crea DDT
                     </button>
 
+                    <button
+                      type="button"
+                      onClick={() => setManualLinkOrder(order)}
+                      className="flex items-center gap-1 rounded-md border border-amber-500/40 bg-amber-500/15 px-2.5 py-1 text-[11px] font-semibold text-amber-300 hover:bg-amber-500/25 cursor-pointer"
+                      title="Associa manualmente questo ordine a una DDT esistente (OR Numbers)"
+                    >
+                      <Link2 className="h-3.5 w-3.5" />
+                      Associa DDT
+                    </button>
+
                     <select
                       value={order.status}
                       onChange={(e) =>
@@ -1202,6 +1214,16 @@ export const ClientOrdersPage: React.FC<ClientOrdersPageProps> = () => {
         ddtMatches={ddtMatches}
         onClose={() => setIsSyncOrderDdtOpen(false)}
         onCompleted={loadData}
+      />
+
+      <ManualLinkDdtModal
+        open={Boolean(manualLinkOrder)}
+        order={manualLinkOrder}
+        onClose={() => setManualLinkOrder(null)}
+        onLinked={async (msg) => {
+          setNotice(msg);
+          await loadData();
+        }}
       />
 
       <AutoOutlookDaysModal

@@ -5,6 +5,7 @@ import {
   CheckCheck,
   FileText,
   Loader2,
+  RotateCcw,
   Sparkles,
   Trash2,
   X,
@@ -40,6 +41,12 @@ export const PendingAutoOrdersPanel: React.FC<{
     autoLastError,
     autoConfirmingIds,
     pendingAutoOrders,
+    autoFailedItems,
+    autoFailuresModalOpen,
+    retryAutoFailedItems,
+    closeAutoFailuresModal,
+    openAutoFailuresModal,
+    dismissAutoFailedItem,
     confirmPendingAutoOrder,
     confirmAllPendingAutoOrders,
     discardPendingAutoOrder,
@@ -54,6 +61,7 @@ export const PendingAutoOrdersPanel: React.FC<{
   const [dismissedStatusKey, setDismissedStatusKey] = useState<string | null>(null);
 
   useEscClose(Boolean(previewItem), () => setPreviewItem(null));
+  useEscClose(autoFailuresModalOpen && !previewItem, () => closeAutoFailuresModal());
 
   useEffect(() => {
     if (!previewItem) {
@@ -74,7 +82,7 @@ export const PendingAutoOrdersPanel: React.FC<{
       pendingAutoOrders.length === 0 &&
       dismissedStatusKey !== statusKey);
 
-  if (!showStatusBar && pendingAutoOrders.length === 0) {
+  if (!showStatusBar && pendingAutoOrders.length === 0 && (!autoFailuresModalOpen || autoFailedItems.length === 0)) {
     return null;
   }
 
@@ -120,8 +128,8 @@ export const PendingAutoOrdersPanel: React.FC<{
 
   return (
     <div className="space-y-2.5">
-      {/* Barra stato lettura in corso o riepilogo senza nuovi ordini */}
-      {showStatusBar && (
+      {/* Barra stato lettura in corso o riepilogo */}
+      {showStatusBar && !autoFailuresModalOpen && (
         <div
           className={`flex flex-wrap items-center justify-between gap-2 rounded-xl border px-4 py-2.5 text-xs ${
             autoIsRunning
@@ -150,7 +158,18 @@ export const PendingAutoOrdersPanel: React.FC<{
               ) : autoLastError ? (
                 <span>Auto Outlook: {autoLastError}</span>
               ) : (
-                <span>Auto Outlook: {autoLastSummary}</span>
+                <span className="flex flex-wrap items-center gap-2">
+                  <span>Auto Outlook: {autoLastSummary}</span>
+                  {autoFailedItems.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={openAutoFailuresModal}
+                      className="rounded border border-red-400/50 bg-red-500/20 px-2 py-0.5 text-[10px] font-bold text-red-200 hover:bg-red-500/30 cursor-pointer"
+                    >
+                      Vedi errori ({autoFailedItems.length})
+                    </button>
+                  )}
+                </span>
               )}
             </div>
           </div>
@@ -316,6 +335,96 @@ export const PendingAutoOrdersPanel: React.FC<{
                 </div>
               );
             })}
+          </div>
+        </div>
+      )}
+
+      {/* Popup ordini non letti da Auto Outlook (dopo 3 tentativi) */}
+      {autoFailuresModalOpen && autoFailedItems.length > 0 && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          className="fixed inset-0 z-[170] flex items-center justify-center bg-black/75 p-4 backdrop-blur-xs"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) closeAutoFailuresModal();
+          }}
+        >
+          <div className="flex max-h-[82vh] w-full max-w-2xl flex-col overflow-hidden rounded-xl border border-red-500/40 bg-[var(--card)] shadow-2xl">
+            <div className="flex items-start justify-between gap-3 border-b border-[var(--border)] bg-red-500/10 px-5 py-3.5">
+              <div className="flex items-start gap-2.5">
+                <AlertCircle className="mt-0.5 h-5 w-5 shrink-0 text-red-400" />
+                <div>
+                  <h3 className="text-sm font-bold text-[var(--foreground)]">
+                    Ordini non letti da Auto Outlook ({autoFailedItems.length})
+                  </h3>
+                  <p className="mt-0.5 text-xs text-[var(--muted-foreground)]">
+                    Riprova automatica eseguita (3 tentativi) senza successo. Puoi riprovare adesso o chiudere.
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={closeAutoFailuresModal}
+                className="rounded-md p-1 text-[var(--muted-foreground)] hover:bg-[var(--secondary)] hover:text-[var(--foreground)] cursor-pointer"
+                title="Chiudi (Esc)"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="flex-1 min-h-0 overflow-y-auto px-5 py-3 space-y-2">
+              {autoFailedItems.map((item) => (
+                <div
+                  key={item.id}
+                  className="rounded-lg border border-red-500/25 bg-[var(--background)]/80 p-3 text-xs space-y-1"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="font-bold text-[var(--foreground)] truncate">
+                        {item.filename}
+                      </div>
+                      {(item.subject || item.senderEmail) && (
+                        <div className="text-[11px] text-[var(--muted-foreground)] truncate">
+                          {item.subject}
+                          {item.subject && item.senderEmail ? " · " : ""}
+                          {item.senderEmail}
+                        </div>
+                      )}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => dismissAutoFailedItem(item.id)}
+                      className="rounded p-1 text-[var(--muted-foreground)] hover:bg-[var(--secondary)] hover:text-red-300 cursor-pointer shrink-0"
+                      title="Rimuovi dall'elenco"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                  <div className="rounded bg-red-500/10 border border-red-500/20 px-2.5 py-1.5 text-[11px] text-red-200 leading-relaxed">
+                    <strong>Motivo:</strong> {item.error}
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            <div className="flex items-center justify-between gap-2 border-t border-[var(--border)] bg-[var(--background)]/60 px-5 py-3">
+              <button
+                type="button"
+                onClick={closeAutoFailuresModal}
+                className="rounded-md border border-[var(--border)] bg-[var(--card)] px-3.5 py-1.5 text-xs font-semibold text-[var(--foreground)] hover:bg-[var(--secondary)] cursor-pointer"
+              >
+                Chiudi
+              </button>
+              <button
+                type="button"
+                disabled={autoIsRunning}
+                onClick={() => retryAutoFailedItems()}
+                className="flex items-center gap-1.5 rounded-md border border-emerald-500/50 bg-emerald-500/20 px-4 py-1.5 text-xs font-bold text-emerald-200 hover:bg-emerald-500/30 disabled:opacity-40 cursor-pointer"
+              >
+                <RotateCcw className="h-3.5 w-3.5" />
+                Riprova adesso ({autoFailedItems.length})
+              </button>
+            </div>
           </div>
         </div>
       )}

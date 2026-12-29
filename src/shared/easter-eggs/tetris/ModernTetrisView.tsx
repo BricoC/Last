@@ -3,6 +3,7 @@ import { Cloud, HardDrive, Pause, RefreshCw, Timer, Trophy, Zap } from "lucide-r
 import {
   type ArcadeScoreEntry,
   fetchArcadeLeaderboard,
+  formatArcadeScoreDate,
   sanitizeArcadePlayerName,
   submitArcadeScore,
 } from "@/shared/easter-eggs/arcadeLeaderboardService";
@@ -1405,6 +1406,7 @@ export const ModernTetrisView: React.FC<ModernTetrisViewProps> = ({
               const entryPps = meta.pps !== undefined ? Number(meta.pps) : null;
               const lvl = meta.level !== undefined ? Number(meta.level) : null;
               const lns = meta.lines !== undefined ? Number(meta.lines) : null;
+              const dateLabel = formatArcadeScoreDate(entry.created_at);
               return (
                 <div
                   key={entry.id || `${idx}-${entry.player_name}`}
@@ -1443,6 +1445,9 @@ export const ModernTetrisView: React.FC<ModernTetrisViewProps> = ({
                         : `${lvl !== null ? `L${formatLevel2(lvl)}` : ""}${
                             lvl !== null && lns !== null ? " · " : ""
                           }${lns !== null ? `${lns} righe` : ""}`}
+                      {dateLabel && (
+                        <span className="text-slate-500"> · {dateLabel}</span>
+                      )}
                     </div>
                   </div>
                   <span className="text-xs font-black text-emerald-300 tabular-nums">

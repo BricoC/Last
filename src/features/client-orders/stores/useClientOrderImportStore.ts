@@ -29,6 +29,20 @@ export interface PendingAutoOrder {
   extracted: ExtractedClientOrder;
 }
 
+export interface AutoOutlookFailedItem {
+  id: string;
+  entryId: string;
+  filename: string;
+  base64: string;
+  sourceHash: string;
+  subject: string;
+  senderEmail: string;
+  receivedIso: string;
+  categoryName: string;
+  error: string;
+  attempts: number;
+}
+
 export interface BackgroundOrderImportJob {
   id: string;
   filename: string;
@@ -72,11 +86,17 @@ interface ClientOrderImportState {
   autoLastError: string | null;
   autoConfirmingIds: string[];
   pendingAutoOrders: PendingAutoOrder[];
+  autoFailedItems: AutoOutlookFailedItem[];
+  autoFailuresModalOpen: boolean;
   enqueueImports: (
     jobs: BackgroundOrderImportJob[],
     options?: { applyCategory?: boolean; categoryName?: string }
   ) => void;
   startAutoOutlook: (daysBack: number) => void;
+  retryAutoFailedItems: () => void;
+  closeAutoFailuresModal: () => void;
+  openAutoFailuresModal: () => void;
+  dismissAutoFailedItem: (id: string) => void;
   cancelAutoOutlook: () => void;
   markAutoSeen: () => void;
   confirmPendingAutoOrder: (id: string) => Promise<{ ok: boolean; error?: string; duplicate?: boolean }>;
@@ -121,6 +141,19 @@ export const useClientOrderImportStore = create<ClientOrderImportState>((set, ge
   autoLastError: null,
   autoConfirmingIds: [],
   pendingAutoOrders: [],
+  autoFailedItems: [],
+  autoFailuresModalOpen: false,
+
+  closeAutoFailuresModal: () => set({ autoFailuresModalOpen: false }),
+  openAutoFailuresModal: () => set({ autoFailuresModalOpen: true }),
+  dismissAutoFailedItem: (id) =>
+    set((s) => {
+      const next = s.autoFailedItems.filter((f) => f.id !== id);
+      return {
+        autoFailedItems: next,
+        autoFailuresModalOpen: next.length > 0 ? s.autoFailuresModalOpen : false,
+      };
+    }),
 
   markAutoSeen: () => {
     useAutoOutlookIndicatorStore.getState().markSeen();
@@ -136,9 +169,18 @@ export const useClientOrderImportStore = create<ClientOrderImportState>((set, ge
   },
 
   discardPendingAutoOrder: (id) =>
-    set((s) => ({
-      pendingAutoOrders: s.pendingAutoOrders.filter((p) => p.id !== id),
-    })),
+    set((s) => {
+      const next = s.pendingAutoOrders.filter((p) => p.id !== id);
+      return {
+        pendingAutoOrders: next,
+        autoLastSummary:
+          next.length === 0
+            ? null
+            : s.autoLastSummary
+            ? s.autoLastSummary.replace(/Da confermare:\s*\d+/, `Da confermare: ${next.length}`)
+            : null,
+      };
+    }),
 
   discardAllPendingAutoOrders: () =>
     set({
@@ -171,10 +213,19 @@ export const useClientOrderImportStore = create<ClientOrderImportState>((set, ge
             console.warn("[AutoOutlook] Errore categoria su duplicato:", err);
           }
         }
-        set((s) => ({
-          pendingAutoOrders: s.pendingAutoOrders.filter((p) => p.id !== id),
-          autoConfirmingIds: s.autoConfirmingIds.filter((x) => x !== id),
-        }));
+        set((s) => {
+          const next = s.pendingAutoOrders.filter((p) => p.id !== id);
+          return {
+            pendingAutoOrders: next,
+            autoConfirmingIds: s.autoConfirmingIds.filter((x) => x !== id),
+            autoLastSummary:
+              next.length === 0
+                ? null
+                : s.autoLastSummary
+                ? s.autoLastSummary.replace(/Da confermare:\s*\d+/, `Da confermare: ${next.length}`)
+                : null,
+          };
+        });
         return { ok: true, duplicate: true };
       }
 
@@ -193,10 +244,20 @@ export const useClientOrderImportStore = create<ClientOrderImportState>((set, ge
         }
       }
 
-      set((s) => ({
-        pendingAutoOrders: s.pendingAutoOrders.filter((p) => p.id !== id),
-        autoConfirmingIds: s.autoConfirmingIds.filter((x) => x !== id),
-      }));
+      set((s) => {
+        const next = s.pendingAutoOrders.filter((p) => p.id !== id);
+        return {
+          pendingAutoOrders: next,
+          autoConfirmingIds: s.autoConfirmingIds.filter((x) => x !== id),
+          autoLastError: next.length === 0 ? null : s.autoLastError,
+          autoLastSummary:
+            next.length === 0
+              ? null
+              : s.autoLastSummary
+              ? s.autoLastSummary.replace(/Da confermare:\s*\d+/, `Da confermare: ${next.length}`)
+              : null,
+        };
+      });
 
       if (typeof window !== "undefined") {
         window.dispatchEvent(new CustomEvent("last:client-orders-updated"));
@@ -223,6 +284,140 @@ export const useClientOrderImportStore = create<ClientOrderImportState>((set, ge
       else errors++;
     }
     return { confirmed, duplicates, errors };
+  },
+
+  retryAutoFailedItems: () => {
+    const failed = [...get().autoFailedItems];
+    if (get().autoIsRunning || failed.length === 0) return;
+
+    autoAbortController?.abort();
+    const controller = new AbortController();
+    autoAbortController = controller;
+
+    set({
+      autoIsRunning: true,
+      autoPhase: "extracting",
+      autoProgress: 10,
+      autoProcessed: 0,
+      autoTotal: failed.length,
+      autoCurrentFilename: failed[0].filename,
+      autoFailuresModalOpen: false,
+      autoLastError: null,
+    });
+
+    void (async () => {
+      let processed = 0;
+      let staged = 0;
+      let duplicates = 0;
+      const stillFailed: AutoOutlookFailedItem[] = [];
+
+      for (const item of failed) {
+        if (controller.signal.aborted) break;
+        set({ autoCurrentFilename: item.filename });
+
+        let extracted: ExtractedClientOrder | null = null;
+        let itemError: string | null = null;
+        const MAX_RETRY_ATTEMPTS = 3;
+
+        for (let attemptIdx = 1; attemptIdx <= MAX_RETRY_ATTEMPTS; attemptIdx++) {
+          if (controller.signal.aborted) break;
+          try {
+            extracted = await extractClientOrderFromPdfBase64({
+              base64: item.base64,
+              filename: item.filename,
+              signal: controller.signal,
+              onRetry: ({ attempt, maxRetries, waitSec, reason }) => {
+                if (controller.signal.aborted) return;
+                set({
+                  autoCurrentFilename: `${item.filename} (${reason} — tentativo ${attempt}/${maxRetries} tra ${waitSec}s…)`,
+                });
+              },
+            });
+            itemError = null;
+            break;
+          } catch (err) {
+            if (controller.signal.aborted || (err instanceof Error && err.name === "AbortError")) {
+              break;
+            }
+            itemError = err instanceof Error ? err.message : String(err);
+            const isRetryable = /503|502|504|429|sovraccar|overload|high demand|timeout|network|fetch/i.test(itemError);
+            if (isRetryable && attemptIdx < MAX_RETRY_ATTEMPTS) {
+              const waitSec = attemptIdx * 2;
+              set({
+                autoCurrentFilename: `${item.filename} (nuovo tentativo ${attemptIdx + 1}/${MAX_RETRY_ATTEMPTS} tra ${waitSec}s…)`,
+              });
+              await new Promise((r) => setTimeout(r, waitSec * 1000));
+              continue;
+            }
+            break;
+          }
+        }
+
+        if (controller.signal.aborted) break;
+
+        if (extracted) {
+          const dup = await findDuplicateClientOrder({
+            sourceHash: item.sourceHash,
+            orderNumber: extracted.orderNumber,
+            clientName: extracted.clientName,
+          });
+          if (dup) {
+            duplicates++;
+          } else {
+            const newPending: PendingAutoOrder = {
+              id: `auto-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+              filename: item.filename,
+              base64: item.base64,
+              sourceHash: item.sourceHash,
+              outlookEntryId: item.entryId,
+              subject: item.subject,
+              senderEmail: item.senderEmail,
+              receivedIso: item.receivedIso,
+              categoryName: item.categoryName,
+              extracted,
+            };
+            set((s) => ({
+              pendingAutoOrders: [newPending, ...s.pendingAutoOrders],
+            }));
+            staged++;
+          }
+        } else {
+          stillFailed.push({
+            ...item,
+            error: itemError || "Errore sconosciuto durante la lettura del PDF.",
+            attempts: item.attempts + MAX_RETRY_ATTEMPTS,
+          });
+        }
+
+        processed++;
+        set({
+          autoProcessed: processed,
+          autoProgress: Math.min(99, Math.round((processed / failed.length) * 100)),
+        });
+      }
+
+      if (controller.signal.aborted) return;
+
+      const totalPending = get().pendingAutoOrders.length;
+      const parts = [
+        totalPending > 0 ? `Da confermare: ${totalPending}` : null,
+        staged > 0 ? `Recuperati: ${staged}` : null,
+        duplicates > 0 ? `Già presenti: ${duplicates}` : null,
+        stillFailed.length > 0 ? `Non letti: ${stillFailed.length}` : null,
+      ].filter(Boolean);
+
+      set({
+        autoIsRunning: false,
+        autoPhase: stillFailed.length > 0 && staged === 0 ? "error" : "done",
+        autoProgress: 100,
+        autoCurrentFilename: "",
+        autoFinishedUnseen: true,
+        autoLastSummary: parts.length > 0 ? parts.join(" • ") : null,
+        autoLastError: null,
+        autoFailedItems: stillFailed,
+        autoFailuresModalOpen: stillFailed.length > 0,
+      });
+    })();
   },
 
   cancelAutoOutlook: () => {
@@ -347,6 +542,7 @@ export const useClientOrderImportStore = create<ClientOrderImportState>((set, ge
         let duplicates = 0;
         let errors = 0;
         let lastError: string | null = null;
+        const failedItems: AutoOutlookFailedItem[] = [];
 
         for (const item of eligible) {
           if (controller.signal.aborted) break;
@@ -357,51 +553,107 @@ export const useClientOrderImportStore = create<ClientOrderImportState>((set, ge
           }
           if (controller.signal.aborted) break;
 
-          try {
-            const extracted = await extractClientOrderFromPdfBase64({
-              base64: item.base64,
-              filename: item.filename,
-              signal: controller.signal,
-              onRetry: ({ attempt, maxRetries, waitSec, reason }) => {
-                if (controller.signal.aborted) return;
+          let extracted: ExtractedClientOrder | null = null;
+          let itemError: string | null = null;
+          const MAX_OUTER_ATTEMPTS = 3;
+
+          for (let attemptIdx = 1; attemptIdx <= MAX_OUTER_ATTEMPTS; attemptIdx++) {
+            if (controller.signal.aborted) break;
+            try {
+              extracted = await extractClientOrderFromPdfBase64({
+                base64: item.base64,
+                filename: item.filename,
+                signal: controller.signal,
+                onRetry: ({ attempt, maxRetries, waitSec, reason }) => {
+                  if (controller.signal.aborted) return;
+                  set({
+                    autoCurrentFilename: `${item.filename} (${reason} — tentativo ${attempt}/${maxRetries} tra ${waitSec}s…)`,
+                  });
+                },
+              });
+              itemError = null;
+              break;
+            } catch (err) {
+              if (controller.signal.aborted || (err instanceof Error && err.name === "AbortError")) {
+                break;
+              }
+              itemError = err instanceof Error ? err.message : String(err);
+              const isRetryable = /503|502|504|429|sovraccar|overload|high demand|timeout|network|fetch/i.test(itemError);
+              if (isRetryable && attemptIdx < MAX_OUTER_ATTEMPTS) {
+                const waitSec = attemptIdx * 2;
                 set({
-                  autoCurrentFilename: `${item.filename} (${reason} — tentativo ${attempt}/${maxRetries} tra ${waitSec}s…)`,
+                  autoCurrentFilename: `${item.filename} (nuovo tentativo ${attemptIdx + 1}/${MAX_OUTER_ATTEMPTS} tra ${waitSec}s…)`,
                 });
-              },
-            });
+                await new Promise((r) => setTimeout(r, waitSec * 1000));
+                continue;
+              }
+              break;
+            }
+          }
 
-            const dup = await findDuplicateClientOrder({
-              sourceHash: item.sourceHash,
-              orderNumber: extracted.orderNumber,
-              clientName: extracted.clientName,
-            });
+          if (controller.signal.aborted) break;
 
-            if (dup) {
-              duplicates++;
-            } else {
-              const newPending: PendingAutoOrder = {
-                id: `auto-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+          if (extracted) {
+            try {
+              const dup = await findDuplicateClientOrder({
+                sourceHash: item.sourceHash,
+                orderNumber: extracted.orderNumber,
+                clientName: extracted.clientName,
+              });
+
+              if (dup) {
+                duplicates++;
+              } else {
+                const newPending: PendingAutoOrder = {
+                  id: `auto-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+                  filename: item.filename,
+                  base64: item.base64,
+                  sourceHash: item.sourceHash,
+                  outlookEntryId: item.entryId,
+                  subject: item.subject,
+                  senderEmail: item.senderEmail,
+                  receivedIso: item.receivedIso,
+                  categoryName,
+                  extracted,
+                };
+                set((s) => ({
+                  pendingAutoOrders: [newPending, ...s.pendingAutoOrders],
+                }));
+                staged++;
+              }
+            } catch (err) {
+              errors++;
+              lastError = err instanceof Error ? err.message : String(err);
+              failedItems.push({
+                id: `fail-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+                entryId: item.entryId,
                 filename: item.filename,
                 base64: item.base64,
                 sourceHash: item.sourceHash,
-                outlookEntryId: item.entryId,
                 subject: item.subject,
                 senderEmail: item.senderEmail,
                 receivedIso: item.receivedIso,
                 categoryName,
-                extracted,
-              };
-              set((s) => ({
-                pendingAutoOrders: [newPending, ...s.pendingAutoOrders],
-              }));
-              staged++;
+                error: lastError,
+                attempts: MAX_OUTER_ATTEMPTS,
+              });
             }
-          } catch (err) {
-            if (controller.signal.aborted || (err instanceof Error && err.name === "AbortError")) {
-              break;
-            }
+          } else {
             errors++;
-            lastError = err instanceof Error ? err.message : String(err);
+            lastError = itemError || "Errore sconosciuto durante la lettura del PDF.";
+            failedItems.push({
+              id: `fail-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+              entryId: item.entryId,
+              filename: item.filename,
+              base64: item.base64,
+              sourceHash: item.sourceHash,
+              subject: item.subject,
+              senderEmail: item.senderEmail,
+              receivedIso: item.receivedIso,
+              categoryName,
+              error: lastError,
+              attempts: MAX_OUTER_ATTEMPTS,
+            });
           }
 
           processed++;
@@ -412,7 +664,7 @@ export const useClientOrderImportStore = create<ClientOrderImportState>((set, ge
           set({
             autoProcessed: processed,
             autoProgress: pct,
-            autoLastError: lastError,
+            autoLastError: null,
           });
         }
 
@@ -423,7 +675,7 @@ export const useClientOrderImportStore = create<ClientOrderImportState>((set, ge
         const parts = [
           staged > 0 ? `Da confermare: ${staged}` : "Nessun nuovo ordine da confermare",
           duplicates > 0 ? `Già presenti: ${duplicates}` : null,
-          errors > 0 ? `Errori: ${errors}` : null,
+          errors > 0 ? `Non letti: ${errors}` : null,
         ].filter(Boolean);
 
         set({
@@ -433,7 +685,9 @@ export const useClientOrderImportStore = create<ClientOrderImportState>((set, ge
           autoCurrentFilename: "",
           autoFinishedUnseen: true,
           autoLastSummary: parts.join(" • "),
-          autoLastError: lastError,
+          autoLastError: null,
+          autoFailedItems: failedItems,
+          autoFailuresModalOpen: failedItems.length > 0,
         });
       } catch (err) {
         if (controller.signal.aborted || (err instanceof Error && err.name === "AbortError")) {
